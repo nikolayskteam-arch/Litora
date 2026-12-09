@@ -1,0 +1,40 @@
+name: Build Litora Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - 'src/**'
+      - 'main.cjs'
+      - 'preload.cjs'
+      - 'library-store.cjs'
+      - 'storage-utils.cjs'
+      - 'assets/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - '.github/workflows/build-windows.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the source project is present
+        shell: pwsh
+        run: |
+          if (!(Test-Path package.json)) { throw "Litora project files are missing." }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run check
+      - run: npm run dist:win
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Litora-Portable-Windows-x64
+          path: release*/*.exe
+          if-no-files-found: error
