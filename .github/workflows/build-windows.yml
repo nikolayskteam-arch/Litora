@@ -1,4 +1,4 @@
-name: Build Litora Portable for Windows
+name: Build Litora Portable for Windows # source snapshot diagnostic
 on:
   workflow_dispatch:
   push:
