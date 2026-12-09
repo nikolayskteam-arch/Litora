@@ -21,7 +21,10 @@ jobs:
           if (!(Test-Path 'Litora-1.0.7-Source.zip')) { throw 'Source archive is missing.' }
           Expand-Archive -LiteralPath 'Litora-1.0.7-Source.zip' -DestinationPath 'source' -Force
           foreach ($version in @('1.0.8','1.0.9')) {
-            $encoded = (Get-Content -Raw "patches/litora-$version.patch.gz.b64").Trim()
+            $raw = [IO.File]::ReadAllText("patches/litora-$version.patch.gz.b64", [Text.Encoding]::UTF8)
+            $encoded = [regex]::Replace($raw, '[^A-Za-z0-9+/]', '')
+            $encoded += '=' * ((4 - ($encoded.Length % 4)) % 4)
+            Write-Host "Decoding Litora $version patch: $($encoded.Length) base64 characters."
             $compressed = [Convert]::FromBase64String($encoded)
             $inputStream = [IO.MemoryStream]::new($compressed)
             $gzip = [IO.Compression.GzipStream]::new($inputStream, [IO.Compression.CompressionMode]::Decompress)
