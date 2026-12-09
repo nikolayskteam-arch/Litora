@@ -1,4 +1,4 @@
-name: Build Litora Portable for Windows # source snapshot diagnostic
+name: Build Litora Portable for Windows
 on:
   workflow_dispatch:
   push:
@@ -12,26 +12,28 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack source and apply Litora 1.0.8 fixes
+      - name: Unpack source and apply Litora 1.0.8 and 1.0.9 fixes
         shell: pwsh
         run: |
           if (!(Test-Path 'Litora-1.0.7-Source.zip')) { throw 'Source archive is missing.' }
           Expand-Archive -LiteralPath 'Litora-1.0.7-Source.zip' -DestinationPath 'source' -Force
-          $encoded = (Get-Content -Raw 'patches/litora-1.0.8.patch.gz.b64').Trim()
-          $compressed = [Convert]::FromBase64String($encoded)
-          $inputStream = [IO.MemoryStream]::new($compressed)
-          $gzip = [IO.Compression.GzipStream]::new($inputStream, [IO.Compression.CompressionMode]::Decompress)
-          $outputStream = [IO.File]::Create((Join-Path $PWD 'litora-1.0.8.patch'))
-          try { $gzip.CopyTo($outputStream) } finally { $outputStream.Dispose(); $gzip.Dispose(); $inputStream.Dispose() }
-          git apply --directory=source 'litora-1.0.8.patch'
-          if (!(Test-Path 'source/package.json')) { throw 'package.json was not found after extraction.' }
+          foreach ($version in @('1.0.8','1.0.9')) {
+            $encoded = (Get-Content -Raw "patches/litora-$version.patch.gz.b64").Trim()
+            $compressed = [Convert]::FromBase64String($encoded)
+            $inputStream = [IO.MemoryStream]::new($compressed)
+            $gzip = [IO.Compression.GzipStream]::new($inputStream, [IO.Compression.CompressionMode]::Decompress)
+            $patchPath = Join-Path $PWD "litora-$version.patch"
+            $outputStream = [IO.File]::Create($patchPath)
+            try { $gzip.CopyTo($outputStream) } finally { $outputStream.Dispose(); $gzip.Dispose(); $inputStream.Dispose() }
+            git apply --directory=source $patchPath
+            if ($LASTEXITCODE -ne 0) { throw "Failed to apply Litora $version patch." }
+          }
           $version = (Get-Content 'source/package.json' -Raw | ConvertFrom-Json).version
-          if ($version -ne '1.0.8') { throw "Expected Litora 1.0.8, got $version" }
-      - name: Archive patched source for diagnostic inspection
-        shell: pwsh
-        run: Compress-Archive -Path source/* -DestinationPath patched-source-1.0.8.zip -Force
+          if ($version -ne '1.0.9') { throw "Expected Litora 1.0.9, got $version" }
+          if (!(Test-Path 'source/package-lock.json')) { throw 'package-lock.json is missing.' }
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -40,7 +42,7 @@ jobs:
       - name: Install dependencies
         working-directory: source
         run: npm ci
-      - name: Run source checks and tests
+      - name: Run source checks and all unit tests
         working-directory: source
         run: npm run check
       - name: Build portable Windows EXE
@@ -49,8 +51,8 @@ jobs:
       - name: Test packaged Windows reader
         working-directory: source
         shell: pwsh
-        run: ./scripts/windows-smoke.ps1 -Executable (Get-Item release-1.0.8/*.exe).FullName
-      - name: Exercise reader formats and EPUB chapter navigation
+        run: ./scripts/windows-smoke.ps1 -Executable (Get-Item release-1.0.9/*.exe).FullName
+      - name: Stress-test EPUB chapters and CFI bookmarks in Chromium
         working-directory: source
         shell: pwsh
         run: |
@@ -60,14 +62,7 @@ jobs:
       - name: Upload Litora EXE
         uses: actions/upload-artifact@v4
         with:
-          name: Litora-1.0.8-Portable-Windows-x64
-          path: source/release-1.0.8/*.exe
+          name: Litora-1.0.9-Portable-Windows-x64
+          path: source/release-1.0.9/*.exe
           if-no-files-found: error
           retention-days: 30
-      - name: Upload patched source for internal debugging
-        uses: actions/upload-artifact@v4
-        with:
-          name: Litora-1.0.8-Patched-Source-Diagnostics
-          path: patched-source-1.0.8.zip
-          if-no-files-found: error
-          retention-days: 7
