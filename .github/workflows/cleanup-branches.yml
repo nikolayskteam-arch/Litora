@@ -28,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
-          EVENT_PATH: ${{ github.event_path }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
@@ -78,7 +78,11 @@ jobs:
               delete_if_safe "$branch" "$expected_sha" "$head_repo"
             done < <(jq -c '.[]' <<< "$closed_prs")
           else
-            pr="$(jq -c '.pull_request' "$EVENT_PATH")"
+            if [[ -z "$PR_NUMBER" ]]; then
+              echo "Missing pull request number for closed-PR cleanup." >&2
+              exit 1
+            fi
+            pr="$(gh api "repos/${REPOSITORY}/pulls/${PR_NUMBER}")"
             if [[ "$(jq -r '.merged' <<< "$pr")" != "true" ]]; then
               echo "Pull request was closed without merging; leaving its branch intact."
               exit 0

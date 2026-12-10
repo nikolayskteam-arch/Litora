@@ -1417,6 +1417,24 @@ async function waitForEpubSectionView(manager, section, isCurrent, timeout = 120
     }
     await delay(35);
   }
+  const matchingViews = (manager?.views?.all?.() || [])
+    .filter(view => view?.section?.index === section?.index)
+    .map(view => ({
+      displayed: view.displayed,
+      iframeConnected: view.iframe?.isConnected,
+      iframeParented: Boolean(view.iframe?.parentNode),
+      elementConnected: view.element?.isConnected,
+      hasDocumentBody: Boolean((view.iframe?.contentDocument || view.contents?.document)?.body)
+    }));
+  console.error('Litora: EPUB section view did not become ready', {
+    section: section.href,
+    sectionIndex: section.index,
+    matchingViews,
+    managerQueueLength: typeof manager?.q?.length === 'function' ? manager.q.length() : null,
+    managerQueueRunning: manager?.q?.running,
+    scrollTop: manager?.container?.scrollTop,
+    scrollHeight: manager?.container?.scrollHeight
+  });
   throw new Error(`Глава не успела загрузиться: ${section.href}`);
 }
 
@@ -1544,14 +1562,41 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   const target = fragment ? `${section.href}#${fragment}` : section.href;
   const ensureTargetView = async () => {
     let candidate = getEpubSectionView(manager, section);
-    if (!candidate || !candidate.iframe || candidate.iframe.isConnected === false) {
-      // For a not-yet-rendered section, pass the full fragment to epub.js. Its
-      // manager applies the target offset before showing the newly loaded view.
-      await displayEpub(rendition, target);
-      if (!isCurrent()) return null;
-      await waitForEpubManagerQueue(manager, isCurrent);
-      if (!isCurrent()) return null;
+    if (isEpubSectionViewAttached(candidate)) return candidate;
+
+    if (candidate) {
+      // epub.js can retain a view object after its iframe has been detached or
+      // while that iframe is between documents. DefaultViewManager.display()
+      // may mistake that stale entry for a usable view and skip rendering it.
+      // Remove the incomplete entry so display() creates a fresh iframe.
+      console.warn('Litora: discarding incomplete EPUB section view', {
+        section: section.href,
+        sectionIndex: section.index,
+        displayed: candidate.displayed,
+        iframeConnected: candidate.iframe?.isConnected,
+        iframeParented: candidate.iframe?.parentNode === candidate.element,
+        hasDocumentBody: Boolean((candidate.iframe?.contentDocument || candidate.contents?.document)?.body)
+      });
+      if (typeof manager?.views?.remove === 'function') {
+        manager.views.remove(candidate);
+      } else if (typeof candidate.destroy === 'function') {
+        candidate.destroy();
+      }
     }
+
+    // A trim scheduled for the previous viewport must not remove the target
+    // while epub.js is recreating it for this navigation.
+    if (manager?.trimTimeout) {
+      clearTimeout(manager.trimTimeout);
+      manager.trimTimeout = undefined;
+    }
+
+    // For a not-yet-rendered section, pass the full fragment to epub.js. Its
+    // manager applies the target offset before showing the newly loaded view.
+    await displayEpub(rendition, target);
+    if (!isCurrent()) return null;
+    await waitForEpubManagerQueue(manager, isCurrent);
+    if (!isCurrent()) return null;
     return waitForEpubSectionView(manager, section, isCurrent);
   };
 
