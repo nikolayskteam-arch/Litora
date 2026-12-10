@@ -85,3 +85,11 @@ test('uses horizontal wheel forwarding for paginated rendition flow', () => {
   f.listeners.get('wheel').handler({ deltaX:0, deltaY:90, deltaMode:0, preventDefault() {} });
   assert.deepEqual(f.calls, [{ left:90, behavior:'instant' }]);
 });
+
+test('explicit continuous rendition flow overrides a stale paginated manager flag', () => {
+  const f = fixture({ paginated:true, axis:'horizontal' });
+  f.rendition.settings = { flow:'scrolled-continuous' };
+  attachEpubWheelForwarding(f.rendition, f.view);
+  f.listeners.get('wheel').handler({ deltaX:0, deltaY:90, deltaMode:0, preventDefault() {} });
+  assert.deepEqual(f.calls, [{ left:0, top:90, behavior:'instant' }]);
+});
