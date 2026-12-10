@@ -2094,7 +2094,7 @@ async function seekReaderToProgress(progress) {
       if (section?.href) {
         await state.rendition.display(section.href);
         const withinSection = value * count - index;
-        if (state.rendition.manager?.isPaginated && withinSection > 0) {
+        if (getReaderScrollAxis() === 'horizontal' && withinSection > 0) {
           const location = await state.rendition.currentLocation?.();
           const totalPages = Math.max(1, Number(location?.start?.displayed?.total) || 1);
           const targetPage = Math.min(totalPages - 1, Math.floor(withinSection * totalPages));
@@ -2195,7 +2195,7 @@ async function navigateReaderToEdge(edge) {
       await state.rendition.display(last?.href);
       const target = getReaderScrollTarget();
       const horizontal = getReaderScrollAxis() === 'horizontal';
-      if (horizontal && state.rendition.manager?.isPaginated) {
+      if (horizontal) {
         for (let page = 0; page < 1000; page += 1) {
           const location = await state.rendition.currentLocation?.();
           if (location?.atEnd) break;
