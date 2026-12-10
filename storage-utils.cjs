@@ -1,0 +1,98 @@
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const DEFAULT_SETTINGS = Object.freeze({
+  theme: 'dark',
+  fontFamily: 'Georgia',
+  fontSize: 19,
+  lineHeight: 1.8,
+  textWidth: 820,
+  readingMode: 'continuous'
+});
+const SUPPORTED_FORMATS = new Set(['epub','fb2','txt','pdf','cbz','docx','rtf','md','markdown','html','htm']);
+
+function finiteNumber(value, fallback, min, max) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+}
+function cleanSettings(input = {}) {
+  const value = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  return {
+    theme: ['dark','light','sepia'].includes(value.theme) ? value.theme : DEFAULT_SETTINGS.theme,
+    fontFamily: ['Georgia','Arial','Verdana','system-ui','Literata'].includes(value.fontFamily) ? value.fontFamily : DEFAULT_SETTINGS.fontFamily,
+    fontSize: finiteNumber(value.fontSize, DEFAULT_SETTINGS.fontSize, 14, 34),
+    lineHeight: finiteNumber(value.lineHeight, DEFAULT_SETTINGS.lineHeight, 1.2, 2.4),
+    textWidth: finiteNumber(value.textWidth, DEFAULT_SETTINGS.textWidth, 520, 1200),
+    readingMode: value.readingMode === 'pages' ? 'pages' : 'continuous'
+  };
+}
+function cleanBookSettings(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const normalized = cleanSettings(input);
+  const partial = {};
+  for (const key of ['theme','fontFamily','fontSize','lineHeight','textWidth','readingMode']) {
+    if (Object.prototype.hasOwnProperty.call(input, key)) partial[key] = normalized[key];
+  }
+  return Object.keys(partial).length ? partial : null;
+}
+function safeId(value) {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{8,80}$/.test(value);
+}
+function safeFileName(value) {
+  let name = path.basename(String(value || 'book.bin'))
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/[ .]+$/g, '')
+    .slice(0, 180);
+  if (!name || /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name)) {
+    name = `book-${crypto.randomUUID()}.bin`;
+  }
+  return name;
+}
+function safeCoverDataUrl(value) {
+  if (typeof value !== 'string' || value.length > 2_000_000) return '';
+  return /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/]+=*$/i.test(value) ? value : '';
+}
+function cleanBook(book) {
+  if (!book || typeof book !== 'object' || !safeId(book.id)) return null;
+  const file = safeFileName(book.file);
+  const format = String(book.format || path.extname(file).slice(1)).toLowerCase();
+  if (!SUPPORTED_FORMATS.has(format)) return null;
+  const bookmarks = Array.isArray(book.bookmarks) ? book.bookmarks.slice(0, 5000).map(b => ({
+    id: String(b?.id || crypto.randomUUID()).slice(0, 100),
+    quote: String(b?.quote || '').slice(0, 12000),
+    prefix: String(b?.prefix || '').slice(-300),
+    suffix: String(b?.suffix || '').slice(0, 300),
+    cfi: typeof b?.cfi === 'string' ? b.cfi.slice(0, 4000) : '',
+    start: b?.start == null ? null : finiteNumber(b.start, null, 0, 100_000_000),
+    end: b?.end == null ? null : finiteNumber(b.end, null, 0, 100_000_000),
+    page: b?.page == null ? null : finiteNumber(b.page, null, 1, 10_000_000),
+    chapterTitle: String(b?.chapterTitle || '').slice(0, 300),
+    note: String(b?.note || '').slice(0, 8000),
+    color: /^#[0-9a-f]{6}$/i.test(b?.color || '') ? b.color : '#f3d77a',
+    tag: String(b?.tag || '').slice(0, 80),
+    createdAt: finiteNumber(b?.createdAt, Date.now(), 0, Number.MAX_SAFE_INTEGER)
+  })) : [];
+  return {
+    id: book.id,
+    file,
+    name: String(book.name || 'Без названия').slice(0, 240),
+    title: String(book.title || book.name || 'Без названия').slice(0, 240),
+    author: String(book.author || '').slice(0, 240),
+    format,
+    coverDataUrl: safeCoverDataUrl(book.coverDataUrl),
+    addedAt: finiteNumber(book.addedAt, Date.now(), 0, Number.MAX_SAFE_INTEGER),
+    lastRead: finiteNumber(book.lastRead, 0, 0, Number.MAX_SAFE_INTEGER),
+    progress: finiteNumber(book.progress, 0, 0, 1),
+    cfi: typeof book.cfi === 'string' ? book.cfi.slice(0, 4000) : '',
+    position: finiteNumber(book.position, 0, 0, Number.MAX_SAFE_INTEGER),
+    status: ['unread','reading','finished'].includes(book.status) ? book.status : 'unread',
+    favorite: book.favorite === true,
+    collection: String(book.collection || '').slice(0, 80),
+    readingSeconds: finiteNumber(book.readingSeconds, 0, 0, Number.MAX_SAFE_INTEGER),
+    sha256: /^[a-f0-9]{64}$/i.test(book.sha256 || '') ? book.sha256 : '',
+    bookmarks,
+    settings: cleanBookSettings(book.settings)
+  };
+}
+
+module.exports = { DEFAULT_SETTINGS, SUPPORTED_FORMATS, finiteNumber, cleanSettings, cleanBookSettings, safeId, safeFileName, safeCoverDataUrl, cleanBook };

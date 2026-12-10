@@ -1,0 +1,72 @@
+{
+  "name": "litora-desktop",
+  "version": "1.0.9",
+  "private": true,
+  "description": "Litora — private portable desktop ebook library and reader",
+  "main": "main.cjs",
+  "author": "Litora",
+  "license": "UNLICENSED",
+  "scripts": {
+    "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && cross-env LITORA_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
+    "build": "vite build",
+    "dist:win": "npm run build && electron-builder --win portable --x64",
+    "dist:win:dir": "npm run build && electron-builder --win dir --x64",
+    "test": "node --test",
+    "check": "node --check src/main.js && node --check src/epub-navigation.js && node --check src/epub-render-options.js && node --check src/epub-scroll.js && node --check src/rtf.js && node --check src/text-decoding.js && node --check main.cjs && node --check preload.cjs && node --check storage-utils.cjs && node --check vite.config.mjs && node --check library-store.cjs && node --check src/search.js && node --test",
+    "test:reader": "npm run build && node scripts/reader-smoke.mjs"
+  },
+  "dependencies": {
+    "jszip": "3.10.2"
+  },
+  "devDependencies": {
+    "concurrently": "9.1.2",
+    "cross-env": "7.0.3",
+    "dompurify": "3.5.1",
+    "electron": "45.6.2",
+    "electron-builder": "26.18.1",
+    "epubjs": "0.3.93",
+    "mammoth": "1.13.1",
+    "marked": "18.4.1",
+    "pdfjs-dist": "4.10.38",
+    "playwright-core": "1.65.2",
+    "vite": "8.4.2",
+    "wait-on": "8.0.3"
+  },
+  "build": {
+    "appId": "com.litora.reader",
+    "productName": "Litora",
+    "asar": true,
+    "directories": {
+      "output": "release-1.0.9",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "dist/**/*",
+      "package.json",
+      "assets/litora.ico",
+      "storage-utils.cjs",
+      "library-store.cjs"
+    ],
+    "win": {
+      "icon": "assets/litora.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Litora-${version}-${arch}-Portable.${ext}"
+    },
+    "portable": {
+      "artifactName": "Litora-${version}-${arch}-Portable.${ext}"
+    }
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

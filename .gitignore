@@ -1,0 +1,9 @@
+node_modules/
+dist/
+release/
+release-1.0.4/
+LitoraData/
+*.log
+.DS_Store
+Thumbs.db
+release-*/

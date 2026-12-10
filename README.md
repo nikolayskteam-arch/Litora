@@ -1,1 +1,57 @@
 # Litora
+
+Litora is a local-first desktop ebook library and reader for Windows. The application keeps its library data, reading progress, bookmarks, quotations and preferences on the user's device.
+
+## Features
+
+- Local ebook library and file management.
+- EPUB reading with table of contents, search, bookmarks, quotations and reading-position restoration.
+- Support for PDF, FB2, TXT, DOCX, RTF, Markdown, HTML and CBZ.
+- Library backup and restore.
+- Portable Windows x64 build.
+
+## Requirements
+
+- Windows for running and packaging the portable application.
+- Node.js `>=22.12.0` and npm.
+
+## Development
+
+```powershell
+npm ci
+npm run dev
+```
+
+Run syntax checks and the complete unit-test suite:
+
+```powershell
+npm run check
+```
+
+Build the portable Windows executable:
+
+```powershell
+npm run dist:win
+```
+
+The packaged executable is written to `release-1.0.9/`.
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `main.cjs`, `preload.cjs` | Electron main process and preload bridge |
+| `library-store.cjs`, `storage-utils.cjs` | Local library storage, backup and restore |
+| `src/` | Renderer, UI, reader and document-format logic |
+| `src/epub-navigation.js` | EPUB TOC resolution, navigation queue and scroll-coordinate helpers |
+| `tests/` | Unit and regression tests |
+| `scripts/` | Windows smoke tests and EPUB reader stress tests |
+| `assets/` | Application icons |
+| `docs/` | Engineering audit and test-book diagnostics |
+| `archive/` | Historical source archive and legacy patch inputs; not used by CI |
+
+## Continuous integration
+
+GitHub Actions checks out the tracked source tree, installs locked dependencies with `npm ci`, runs `npm run check`, builds the Windows portable executable and runs packaged-reader and EPUB stress tests.
+
+The build no longer reconstructs the application from a ZIP archive or applies a chain of Base64 patches.
