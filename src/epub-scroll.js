@@ -16,7 +16,8 @@ export function attachEpubWheelForwarding(rendition, view, getSettings = () => (
     const manager = rendition?.manager;
     const container = manager?.container;
     if (!container) return;
-    const horizontal = Boolean(manager.isPaginated && manager.settings?.axis === 'horizontal');
+    const flow = rendition?.settings?.flow || manager.settings?.flow;
+    const horizontal = flow === 'paginated' || Boolean(manager.isPaginated && manager.settings?.axis === 'horizontal');
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2
       ? Math.max(1, horizontal ? container.clientWidth : container.clientHeight) : 1;
     const dx = (Number(event.deltaX) || 0) * unit;
