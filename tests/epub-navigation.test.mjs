@@ -170,8 +170,8 @@ test('flattens the supplied EPUB 2 NCX shape without dropping nested chapters', 
   assert.equal(result.items.length, 419);
   assert.equal(result.items[0].label, 'Том 1');
   assert.equal(result.items[1].label.trim(), 'Глава 1');
-  assert.equal(result.items.find(item => item.label === 'Глава 4').resource, 'c2.xhtml');
-  assert.equal(result.items.find(item => item.label === 'Глава 407').resource, 'c404.xhtml');
+  assert.equal(result.items.find(item => item.label.trim() === 'Глава 4').resource, 'c2.xhtml');
+  assert.equal(result.items.find(item => item.label.trim() === 'Глава 407').resource, 'c404.xhtml');
 });
 
 test('falls back to spine entries when EPUB navigation is missing or empty', () => {
