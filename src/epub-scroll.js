@@ -4,6 +4,8 @@
  * manager never receives the user's wheel input when the pointer is over text.
  * Forward wheel deltas from each rendered iframe to the manager scroll container.
  */
+import { isEpubPaginatedFlow } from './epub-navigation.js';
+
 const attachedDocuments = new WeakMap();
 
 export function attachEpubWheelForwarding(rendition, view, getSettings = () => ({}), onUserScroll = () => {}) {
@@ -17,7 +19,8 @@ export function attachEpubWheelForwarding(rendition, view, getSettings = () => (
     const container = manager?.container;
     if (!container) return;
     const flow = rendition?.settings?.flow || manager.settings?.flow;
-    const horizontal = flow === 'paginated' || Boolean(manager.isPaginated && manager.settings?.axis === 'horizontal');
+    const horizontal = isEpubPaginatedFlow(flow, manager.isPaginated) &&
+      (flow === 'paginated' || manager.settings?.axis === 'horizontal');
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2
       ? Math.max(1, horizontal ? container.clientWidth : container.clientHeight) : 1;
     const dx = (Number(event.deltaX) || 0) * unit;
