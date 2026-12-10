@@ -39,8 +39,8 @@ export function findAnchorMatch(source, quote, prefix = '', suffix = '') {
   let candidate;
 
   while ((candidate = normalized.text.indexOf(needle, cursor)) >= 0) {
-    const before = normalized.text.slice(Math.max(0, candidate - 80), candidate);
-    const after = normalized.text.slice(candidate + needle.length, candidate + needle.length + 80);
+    const before = normalized.text.slice(Math.max(0, candidate - 80), candidate).trimEnd();
+    const after = normalized.text.slice(candidate + needle.length, candidate + needle.length + 80).trimStart();
     const prefixMatches = !beforeNeedle || before.endsWith(beforeNeedle);
     const suffixMatches = !afterNeedle || after.startsWith(afterNeedle);
     if (prefixMatches && suffixMatches) {
