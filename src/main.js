@@ -642,6 +642,8 @@ async function displayEpubPositionNow(rendition, cfi, isCurrent = () => true) {
   const manager = rendition.manager;
   await displayEpub(rendition, section.href);
   if (!isCurrent()) return undefined;
+  await waitForEpubManagerQueue(manager, isCurrent);
+  if (!isCurrent()) return undefined;
   const view = await waitForEpubSectionView(manager, section, isCurrent);
   if (!view || !isCurrent()) return undefined;
   await waitForEpubLayout();
@@ -673,7 +675,7 @@ async function displayEpubPositionNow(rendition, cfi, isCurrent = () => true) {
 
   for (let attempt = 0; attempt < 6; attempt += 1) {
     if (!isCurrent()) return undefined;
-    scrollEpubRange(manager, view, range, Math.max(24, Math.round(container.clientHeight / 3)));
+    await scrollEpubRange(manager, view, range, Math.max(24, Math.round(container.clientHeight / 3)), isCurrent);
     await waitForEpubLayout();
     if (!isCurrent()) return undefined;
     try { range = view.contents?.range(cfi) || range; } catch {}
@@ -1181,6 +1183,84 @@ async function waitForEpubLayout() {
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// epub.js 0.3.93's continuous manager can resolve fill() after check() has
+// queued its final update(). A queue barrier makes us wait for that update
+// (and any work it enqueues) before trusting the target iframe.
+async function waitForEpubManagerQueue(manager, isCurrent = () => true, timeout = 5000) {
+  const queue = manager?.q;
+  if (!queue || typeof queue.enqueue !== 'function') {
+    await waitForEpubLayout();
+    return isCurrent();
+  }
+
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (!isCurrent()) return false;
+    const remaining = deadline - Date.now();
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('EPUB: очередь отображения не завершилась вовремя')),
+        remaining
+      );
+      Promise.resolve(queue.enqueue(() => undefined)).then(
+        () => { clearTimeout(timer); resolve(); },
+        error => { clearTimeout(timer); reject(error); }
+      );
+    });
+    if (!isCurrent()) return false;
+    await waitForEpubLayout();
+
+    const pending = typeof queue.length === 'function' ? queue.length() : 0;
+    if (!queue.running && pending === 0) return true;
+  }
+
+  throw new Error('EPUB: менеджер прокрутки не завершил обновление');
+}
+
+// Wait for epub.js to process the scroll event as well as its internal queue.
+// The manager emits "scroll" only after its debounced onScroll handler has
+// enqueued the corresponding check().
+async function scrollEpubManagerTo(manager, top, isCurrent = () => true) {
+  const container = manager?.container;
+  if (!container) return false;
+
+  const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+  const targetTop = Math.min(maxTop, Math.max(0, Number(top) || 0));
+  const previousTop = container.scrollTop;
+  if (Math.abs(previousTop - targetTop) <= 2) {
+    return waitForEpubManagerQueue(manager, isCurrent);
+  }
+
+  let waitForScroll = null;
+  let cancelScrollWait = null;
+  if (typeof manager.on === 'function' && typeof manager.off === 'function') {
+    waitForScroll = new Promise((resolve, reject) => {
+      let timer;
+      const cleanup = () => {
+        clearTimeout(timer);
+        manager.off('scroll', onScroll);
+      };
+      const onScroll = () => { cleanup(); resolve(true); };
+      cancelScrollWait = () => { cleanup(); resolve(false); };
+      manager.on('scroll', onScroll);
+      timer = setTimeout(() => {
+        cleanup();
+        reject(new Error('EPUB: не дождались завершения прокрутки главы'));
+      }, 2000);
+    });
+  }
+
+  if (typeof manager.scrollTo === 'function') manager.scrollTo(container.scrollLeft, targetTop, false);
+  else container.scrollTop = targetTop;
+  if (Math.abs(container.scrollTop - targetTop) > 2) container.scrollTop = targetTop;
+
+  if (waitForScroll && Math.abs(container.scrollTop - previousTop) > 2) await waitForScroll;
+  else if (cancelScrollWait) cancelScrollWait();
+
+  if (!isCurrent()) return false;
+  return waitForEpubManagerQueue(manager, isCurrent);
+}
+
 function getEpubSectionView(manager, section) {
   const views = manager?.views?.all?.() || [];
   const exact = views.find(view =>
@@ -1278,7 +1358,7 @@ async function waitForEpubRangeLayout(view, range, isCurrent, timeout = 3000) {
   return isCurrent();
 }
 
-function scrollEpubRange(manager, view, range, margin = 18) {
+async function scrollEpubRange(manager, view, range, margin = 18, isCurrent = () => true) {
   const container = manager.container;
   const rect = range.getBoundingClientRect();
   const top = computeEpubContinuousTargetTop({
@@ -1288,11 +1368,8 @@ function scrollEpubRange(manager, view, range, margin = 18) {
     targetTop: rect.top,
     margin
   });
-  const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
-  const clampedTop = Math.min(top, maxTop);
-  if (typeof manager.scrollTo === 'function') manager.scrollTo(container.scrollLeft, clampedTop, false);
-  if (Math.abs(container.scrollTop - clampedTop) > 2) container.scrollTop = clampedTop;
-  return clampedTop;
+  await scrollEpubManagerTo(manager, top, isCurrent);
+  return container.scrollTop;
 }
 
 async function displayEpubTocTarget(book, rendition, href, currentHref = '', isCurrent = () => true) {
@@ -1330,6 +1407,8 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   // first-click failures while epub.js is attaching/reusing iframe views.
   await displayEpub(rendition, section.href);
   if (!isCurrent()) return false;
+  await waitForEpubManagerQueue(manager, isCurrent);
+  if (!isCurrent()) return false;
 
   const view = await waitForEpubSectionView(manager, section, isCurrent);
   if (!view || !isCurrent()) return false;
@@ -1353,8 +1432,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
         targetTop: 0,
         margin: 18
       });
-      if (typeof manager.scrollTo === 'function') manager.scrollTo(container.scrollLeft, top, false);
-      container.scrollTop = top;
+      await scrollEpubManagerTo(manager, top, isCurrent);
       await waitForEpubLayout();
       if (!isCurrent()) return false;
       const finalContainerRect = container.getBoundingClientRect();
@@ -1395,7 +1473,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     if (!isCurrent()) return false;
-    scrollEpubAnchor(manager, view, anchor);
+    await scrollEpubAnchor(manager, view, anchor, isCurrent);
     await waitForEpubLayout();
     if (!isCurrent()) return false;
     if (isAnchorVisible()) return true;
@@ -1406,6 +1484,8 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   // active view and anchor. Never mark the TOC item active until the target is
   // actually visible in the continuous scrollport.
   await displayEpub(rendition, `${section.href}#${fragment}`);
+  if (!isCurrent()) return false;
+  await waitForEpubManagerQueue(manager, isCurrent);
   if (!isCurrent()) return false;
   const retryView = await waitForEpubSectionView(manager, section, isCurrent);
   if (!retryView || !isCurrent()) return false;
@@ -1420,7 +1500,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   await waitForEpubAnchorLayout(retryView, retryAnchor, isCurrent);
   if (!isCurrent()) return false;
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    scrollEpubAnchor(manager, retryView, retryAnchor);
+    await scrollEpubAnchor(manager, retryView, retryAnchor, isCurrent);
     await waitForEpubLayout();
     if (!isCurrent()) return false;
     const containerRect = manager.container.getBoundingClientRect();
@@ -1433,7 +1513,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   throw new Error(`Не удалось перейти к якорю #${fragment} в ${section.href}`);
 }
 
-function scrollEpubAnchor(manager, view, anchor) {
+async function scrollEpubAnchor(manager, view, anchor, isCurrent = () => true) {
   const container = manager.container;
   const top = computeEpubContinuousTargetTop({
     scrollTop: container.scrollTop,
@@ -1441,9 +1521,8 @@ function scrollEpubAnchor(manager, view, anchor) {
     iframeTop: view.iframe.getBoundingClientRect().top,
     targetTop: anchor.getBoundingClientRect().top
   });
-  if (typeof manager.scrollTo === 'function') manager.scrollTo(container.scrollLeft, top, false);
-  if (Math.abs(container.scrollTop - top) > 2) container.scrollTop = top;
-  return top;
+  await scrollEpubManagerTo(manager, top, isCurrent);
+  return container.scrollTop;
 }
 
 async function openTocItem(index) {
