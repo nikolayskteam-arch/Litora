@@ -188,9 +188,9 @@ try {
     });
     window.__litoraTocObserver.observe(panel, { subtree:true, childList:true, characterData:true });
   });
-  await page.click('[data-book-id="testbook-epub"]');
-  await page.waitForFunction(() => document.getElementById('toast').textContent === 'Открыта книга: Тест EPUB');
-  await page.waitForFunction(() => document.querySelectorAll('.toc-item').length === 4);
+  await page.click('[data-book-id="testbook-epub2large"]');
+  await page.waitForFunction(() => document.getElementById('toast').textContent === 'Открыта книга: Тест EPUB 2 — 407 разделов');
+  await page.waitForFunction(() => document.querySelectorAll('.toc-item').length === 419);
   const tocSnapshots = await page.evaluate(() => {
     window.__litoraTocObserver?.disconnect();
     return window.__litoraTocSnapshots;
