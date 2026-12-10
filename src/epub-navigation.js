@@ -126,7 +126,7 @@ export function resolveEpubTocTarget(book, href, currentHref = '') {
 function epubHrefLabel(href, index) {
   let label = String(href || '').split(/[?#]/, 1)[0].split('/').pop() || `Раздел ${index + 1}`;
   try { label = decodeURIComponent(label); } catch {}
-  return label.replace(/\\.(xhtml?|html?)$/i, '').replace(/[_-]+/g, ' ');
+  return label.replace(/\.(xhtml?|html?)$/i, '').replace(/[_-]+/g, ' ');
 }
 
 /** Flatten EPUB 2 NCX / EPUB 3 NAV hierarchy without dropping nested entries. */
