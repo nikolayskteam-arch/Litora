@@ -1,7 +1,7 @@
 diff --git a/scripts/reader-smoke.mjs b/scripts/reader-smoke.mjs
 --- a/scripts/reader-smoke.mjs
 +++ b/scripts/reader-smoke.mjs
-@@ -230,8 +230,17 @@
+@@ -230,8 +230,18 @@
    await page.click('[data-panel="bookmarks"]');
    assert.match(await page.locator('.bookmark-quote').first().innerText(),/Уникальная цитата для закладки 407/);
    await page.click('.bookmark-body');
