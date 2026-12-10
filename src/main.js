@@ -1482,7 +1482,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   const target = fragment ? `${section.href}#${fragment}` : section.href;
   const ensureTargetView = async () => {
     let candidate = getEpubSectionView(manager, section);
-    if (!candidate) {
+    if (!candidate || !candidate.iframe || candidate.iframe.isConnected === false) {
       // For a not-yet-rendered section, pass the full fragment to epub.js. Its
       // manager applies the target offset before showing the newly loaded view.
       await displayEpub(rendition, target);
