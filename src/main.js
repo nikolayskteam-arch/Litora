@@ -1,6 +1,6 @@
 import { findTextRanges } from './search.js';
 import ePub from 'epubjs';
-import { resolveEpubTocTarget, computeEpubContinuousTargetTop, createLatestTaskQueue } from './epub-navigation.js';
+import { resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, createLatestTaskQueue } from './epub-navigation.js';
 import { getEpubRenderOptions } from './epub-render-options.js';
 import { attachEpubWheelForwarding, detachEpubWheelForwarding } from './epub-scroll.js';
 import { decodeRtfSource } from './rtf-bytes.js';
@@ -21,7 +21,7 @@ const $ = id => controls.get(id) || controls.get('side-panel').querySelector('#'
 const state = {
   books: [], settings: {}, current: null, currentFormat: '',
   epub: null, rendition: null, pdf: null, pendingSelection: null, selectedColor: '#f3d77a',
-  activePanel: 'toc', searchHits: [], searchIndex: -1, currentTocIndex: -1, tocNavigationSequence: 0, pendingTocNavigation: null, saveTimer: null,
+  activePanel: 'toc', searchHits: [], searchIndex: -1, currentTocIndex: -1, currentTocStatus: 'idle', tocNavigationSequence: 0, pendingTocNavigation: null, saveTimer: null,
   readingTimer: null, lastTick: Date.now(), isPageMode: false, currentLocation: null,
   pendingEpubSelection: null, openSequence: 0, searchSequence: 0, searchQuery: '', ready: false, initialized: false, generation: 0, objectUrls: [], pdfObserver: null, pdfPageStates: new Map(), epubNavigationQueue: createLatestTaskQueue()
 };
@@ -170,7 +170,14 @@ function renderSidePanel() {
   }
   if (state.activePanel === 'toc') {
     const toc = state.currentToc || [];
-    if (!toc.length) { el.innerHTML = '<div class="side-empty">Оглавление не найдено. Для этой книги доступна непрерывная прокрутка.</div>'; return; }
+    if (!toc.length) {
+      if (state.currentFormat === 'epub' && state.currentTocStatus === 'loading') {
+        el.innerHTML = '<div class="side-empty">Загружаем оглавление EPUB…</div>';
+        return;
+      }
+      el.innerHTML = '<div class="side-empty">Оглавление не найдено. Для этой книги доступна непрерывная прокрутка.</div>';
+      return;
+    }
     el.innerHTML = toc.map((item,i) => `<button type="button" class="toc-item ${state.currentTocIndex === i ? 'active' : ''}" data-toc-index="${i}"><span class="toc-index">${String(i+1).padStart(2,'0')}</span><span class="toc-title">${escapeHtml(item.label)}</span></button>`).join('');
     return;
   }
@@ -248,6 +255,7 @@ function resetReader() {
   $('welcome-screen').classList.add('hidden');
   state.currentToc = [];
   state.currentTocIndex = -1;
+  state.currentTocStatus = 'idle';
   state.currentWordCount = 0;
   state.currentFormat = '';
   state.isPageMode = false;
@@ -491,20 +499,6 @@ function deleteBookmark(id) {
   updateProgress();
   toast('Закладка удалена');
 }
-function flattenToc(items, depth=0, output=[]) {
-  for (const item of items || []) {
-    const children = item.subitems || item.children || [];
-    output.push({
-      label: `${'　'.repeat(Math.min(depth,3))}${item.label || item.title || 'Раздел'}`,
-      href: item.href || item.url || '',
-      id: item.id || '',
-      subitems: children
-    });
-    if (children.length) flattenToc(children,depth+1,output);
-  }
-  return output;
-}
-
 function escapeTextToHtml(text) {
   return String(text).split(/\r?\n\s*\r?\n/).map(p => `<p>${escapeHtml(p.trim()).replace(/\r?\n/g,'<br>')}</p>`).join('');
 }
@@ -602,7 +596,6 @@ function blobToDataUrl(blob) {
     reader.readAsDataURL(blob);
   });
 }
-function safeDecodeLabel(value) { let label = String(value || ''); try { label = decodeURIComponent(label); } catch {} return label.replace(/\.(xhtml?|html?)$/i, '').replace(/[_-]+/g, ' '); }
 function imageMimeFromName(name) {
   const ext = String(name || '').split('.').pop().toLowerCase();
   return ({ jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', gif:'image/gif', webp:'image/webp', avif:'image/avif' })[ext] || 'application/octet-stream';
@@ -642,11 +635,19 @@ async function displayEpubPositionNow(rendition, cfi, isCurrent = () => true) {
   }
 
   const manager = rendition.manager;
-  await displayEpub(rendition, section.href);
-  if (!isCurrent()) return undefined;
+  // When the spine view is already present, do not call rendition.display():
+  // epub.js 0.3.93 first scrolls an existing view to its section start and only
+  // then applies the CFI offset. Scroll directly to the saved range instead.
+  let view = getEpubSectionView(manager, section);
+  if (!view) {
+    // For a new view, pass the CFI itself so epub.js positions it before the
+    // iframe is shown rather than visibly opening at the top of the section.
+    await displayEpub(rendition, cfi);
+    if (!isCurrent()) return undefined;
+  }
   await waitForEpubManagerQueue(manager, isCurrent);
   if (!isCurrent()) return undefined;
-  const view = await waitForEpubSectionView(manager, section, isCurrent);
+  view = await waitForEpubSectionView(manager, section, isCurrent);
   if (!view || !isCurrent()) return undefined;
   await waitForEpubLayout();
   if (!isCurrent()) return undefined;
@@ -701,13 +702,29 @@ async function openEpub(bytes, bookRecord, sequence) {
   state.epub = book;
   await book.open(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), 'binary');
   let timer;
+  let navigation;
   try {
-    await Promise.race([
+    [, navigation] = await Promise.race([
       Promise.all([book.opened, book.loaded.navigation]),
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Не удалось подготовить ресурсы EPUB')), 45000); })
     ]);
   } finally { clearTimeout(timer); }
   if (sequence !== state.openSequence) return;
+
+  // Publish navigation before cover loading or initial CFI restoration. Those
+  // operations can take noticeably longer on large EPUBs, but the TOC is
+  // already available and must not remain in the temporary "empty" state.
+  const builtToc = buildEpubToc(book, navigation);
+  state.currentToc = builtToc.items;
+  state.currentTocStatus = state.currentToc.length ? 'ready' : 'empty';
+  state.currentTocIndex = -1;
+  console.info('Litora: EPUB TOC prepared', {
+    source: builtToc.source,
+    entries: state.currentToc.length,
+    spineEntries: book.spine?.spineItems?.length || 0
+  });
+  renderSidePanel();
+
   const metadata = await book.loaded.metadata;
   if (sequence !== state.openSequence) return;
   if (metadata?.title) bookRecord.title = metadata.title;
@@ -810,18 +827,10 @@ async function openEpub(bytes, bookRecord, sequence) {
       }
     }).catch(err => console.warn('EPUB progress map could not be generated', err));
   }
-  const navigation = await book.loaded.navigation;
-  if (sequence !== state.openSequence) return;
-  state.currentToc = flattenToc(navigation?.toc || []);
-  if (!state.currentToc.length) {
-    state.currentToc = (book.spine?.spineItems || []).map((section, index) => ({
-      label: safeDecodeLabel(String(section.href || '').split('/').pop() || `Раздел ${index + 1}`),
-      href: section.href || '', id: section.idref || ''
-    }));
-  }
   const activeHref = String(state.currentLocation?.start?.href || '').split('#')[0];
   for (const item of state.currentToc) {
-    item.resource = (resolveEpubTocTarget(book, item.href, activeHref) || '').split('#')[0];
+    const resolved = resolveEpubTocTarget(book, item.href, activeHref);
+    item.resource = (resolved || '').split('#')[0];
   }
   state.currentTocIndex = state.currentToc.findIndex(item => item.resource === activeHref);
   for (const bm of bookRecord.bookmarks || []) if (bm.cfi) addEpubAnnotation(bm);
@@ -1063,6 +1072,7 @@ async function openBook(id) {
     resetReader();
     state.current = record;
     state.currentFormat = record.format;
+    state.currentTocStatus = record.format === 'epub' ? 'loading' : 'idle';
     applySettings();
     updateHeader();
     updateProgress();
@@ -1410,30 +1420,37 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
     manager.isPaginated === false || flow === 'scrolled-continuous' || flow === 'scrolled-doc'
   ));
 
-  // Paginated EPUBs can use epub.js native fragment navigation.
+  // Paginated EPUBs use epub.js native fragment navigation.
   if (!isContinuous) {
     await displayEpub(rendition, fragment ? `${section.href}#${fragment}` : section.href);
     if (isCurrent()) await waitForEpubLayout();
     return isCurrent();
   }
 
-  // Serial navigation + an explicit view-ready wait prevents intermittent
-  // first-click failures while epub.js is attaching/reusing iframe views.
-  await displayEpub(rendition, section.href);
-  if (!isCurrent()) return false;
-  await waitForEpubManagerQueue(manager, isCurrent);
-  if (!isCurrent()) return false;
+  // epub.js 0.3.93's DefaultViewManager.display() scrolls an already-rendered
+  // view to its beginning before applying a fragment. Reusing that path is
+  // the visible "chapter start -> requested anchor" jump. If the view exists,
+  // keep it in place and scroll directly to the target anchor.
+  let view = getEpubSectionView(manager, section);
+  if (!view) {
+    // For a not-yet-rendered section, pass the full fragment to epub.js. Its
+    // manager applies the target offset before showing the newly loaded view.
+    const target = fragment ? `${section.href}#${fragment}` : section.href;
+    await displayEpub(rendition, target);
+    if (!isCurrent()) return false;
+    await waitForEpubManagerQueue(manager, isCurrent);
+    if (!isCurrent()) return false;
+  }
 
-  const view = await waitForEpubSectionView(manager, section, isCurrent);
+  view = await waitForEpubSectionView(manager, section, isCurrent);
   if (!view || !isCurrent()) return false;
   await waitForEpubLayout();
   if (!isCurrent()) return false;
 
   if (!fragment) {
-    // epub.js can resolve display() before the continuous manager has applied
-    // the final position, particularly when it reuses a cached iframe view.
-    // Align and verify the requested section ourselves. Retry internally so
-    // a reader never has to click the same chapter twice.
+    // A plain spine link targets the beginning of the section. Align an
+    // already-rendered view directly; a newly displayed view is usually
+    // already there, so this is a no-op in the common case.
     const container = manager.container;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       if (!isCurrent()) return false;
@@ -1446,16 +1463,18 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
         targetTop: 0,
         margin: 18
       });
-      await scrollEpubManagerTo(manager, top, isCurrent);
+      if (Math.abs(container.scrollTop - top) > 2) {
+        await scrollEpubManagerTo(manager, top, isCurrent);
+      } else {
+        await waitForEpubManagerQueue(manager, isCurrent);
+      }
       await waitForEpubLayout();
       if (!isCurrent()) return false;
       const finalContainerRect = container.getBoundingClientRect();
       const finalIframeRect = view.iframe.getBoundingClientRect();
       const alignedTop = finalIframeRect.top - finalContainerRect.top;
-      const visible = finalIframeRect.bottom > finalContainerRect.top + 4 && finalIframeRect.top < finalContainerRect.bottom - 4;
-      // Near the end of a long book the scroll position is clamped, so the
-      // chapter cannot always be aligned at exactly 18px. Accept a small
-      // negative offset when the requested section is still the first visible one.
+      const visible = finalIframeRect.bottom > finalContainerRect.top + 4
+        && finalIframeRect.top < finalContainerRect.bottom - 4;
       if (visible && alignedTop >= -28 && alignedTop <= 28) return true;
       await delay(70 * (attempt + 1));
     }
@@ -1474,56 +1493,30 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   await waitForEpubAnchorLayout(view, anchor, isCurrent);
   if (!isCurrent()) return false;
 
-  // Re-measure after each layout frame. Images and web fonts can move an
-  // anchor after epub.js has initially rendered its iframe.
-  const isAnchorVisible = () => {
-    const container = manager.container;
-    const containerRect = container.getBoundingClientRect();
-    const targetTop = view.iframe.getBoundingClientRect().top
-      + anchor.getBoundingClientRect().top
-      - containerRect.top;
-    return targetTop >= -8 && targetTop <= Math.max(48, container.clientHeight * 0.82);
+  const container = manager.container;
+  const getTargetTop = () => view.iframe.getBoundingClientRect().top
+    + anchor.getBoundingClientRect().top
+    - container.getBoundingClientRect().top;
+  const isAnchorPositioned = () => {
+    const targetTop = getTargetTop();
+    if (targetTop >= -8 && targetTop <= 48) return true;
+    const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+    const atEnd = Math.abs(container.scrollTop - maxTop) <= 2;
+    return atEnd && targetTop >= -8 && targetTop < container.clientHeight - 4;
   };
 
-  for (let attempt = 0; attempt < 5; attempt += 1) {
+  // A loaded same-XHTML view is never sent through rendition.display(): that
+  // method would jump to the beginning of the XHTML before moving to the id.
+  for (let attempt = 0; attempt < 6; attempt += 1) {
     if (!isCurrent()) return false;
+    if (isAnchorPositioned()) return true;
     await scrollEpubAnchor(manager, view, anchor, isCurrent);
     await waitForEpubLayout();
     if (!isCurrent()) return false;
-    if (isAnchorVisible()) return true;
-    await delay(60 * (attempt + 1));
+    if (isAnchorPositioned()) return true;
+    await delay(50 * (attempt + 1));
   }
 
-  // Ask epub.js to perform its native fragment jump once, then re-acquire the
-  // active view and anchor. Never mark the TOC item active until the target is
-  // actually visible in the continuous scrollport.
-  await displayEpub(rendition, `${section.href}#${fragment}`);
-  if (!isCurrent()) return false;
-  await waitForEpubManagerQueue(manager, isCurrent);
-  if (!isCurrent()) return false;
-  const retryView = await waitForEpubSectionView(manager, section, isCurrent);
-  if (!retryView || !isCurrent()) return false;
-  const retryDoc = retryView.contents?.document || retryView.iframe?.contentDocument;
-  const retryAnchorDeadline = Date.now() + 2500;
-  let retryAnchor = findEpubAnchor(retryDoc, fragment);
-  while (!retryAnchor && Date.now() < retryAnchorDeadline && isCurrent()) {
-    await delay(40);
-    retryAnchor = findEpubAnchor(retryDoc, fragment);
-  }
-  if (!retryAnchor) throw new Error(`После повторного открытия не найден якорь #${fragment}`);
-  await waitForEpubAnchorLayout(retryView, retryAnchor, isCurrent);
-  if (!isCurrent()) return false;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    await scrollEpubAnchor(manager, retryView, retryAnchor, isCurrent);
-    await waitForEpubLayout();
-    if (!isCurrent()) return false;
-    const containerRect = manager.container.getBoundingClientRect();
-    const targetTop = retryView.iframe.getBoundingClientRect().top
-      + retryAnchor.getBoundingClientRect().top
-      - containerRect.top;
-    if (targetTop >= -8 && targetTop <= Math.max(48, manager.container.clientHeight * 0.82)) return true;
-    await delay(70 * (attempt + 1));
-  }
   throw new Error(`Не удалось перейти к якорю #${fragment} в ${section.href}`);
 }
 
