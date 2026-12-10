@@ -27,11 +27,10 @@ async function epub2Large() {
   const chapterFileIndex = chapter => chapter <= 6 ? Math.ceil(chapter / 2) : chapter - 3;
   const volumes = [];
   let nextChapter = 1;
-  let playOrder = 0;
   for (let volume = 1; volume <= volumeSizes.length; volume += 1) {
     const firstChapter = nextChapter;
     const chapters = Array.from({ length: volumeSizes[volume - 1] }, (_, index) => firstChapter + index);
-    volumes.push({ volume, firstChapter, chapters, playOrder: ++playOrder });
+    volumes.push({ volume, firstChapter, chapters });
     nextChapter += volumeSizes[volume - 1];
   }
   assert.equal(nextChapter, chapterCount + 1);
@@ -51,14 +50,17 @@ async function epub2Large() {
     }
   }
 
-  zip.file('OPS/toc.ncx', `<?xml version="1.0" encoding="UTF-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="litora-epub2-large"/></head><docTitle><text>Тест EPUB 2 — 407 разделов</text></docTitle><navMap>${volumes.map(volume => {
-    const root = `<navPoint id="v${volume.volume}" playOrder="${volume.playOrder}"><navLabel><text>Том ${volume.volume}</text></navLabel><content src="c${chapterFileIndex(volume.firstChapter)}.xhtml#volume-${volume.volume}"/>`;
-    const children = volume.chapters.map(chapter => {
-      playOrder += 1;
-      return `<navPoint id="n${chapter}" playOrder="${playOrder}"><navLabel><text>Глава ${chapter}</text></navLabel><content src="c${chapterFileIndex(chapter)}.xhtml#chapter-${chapter}"/></navPoint>`;
+  zip.file('OPS/toc.ncx', `<?xml version="1.0" encoding="UTF-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="litora-epub2-large"/></head><docTitle><text>Тест EPUB 2 — 407 разделов</text></docTitle><navMap>${(() => {
+    let order = 0;
+    return volumes.map(volume => {
+      const root = `<navPoint id="v${volume.volume}" playOrder="${++order}"><navLabel><text>Том ${volume.volume}</text></navLabel><content src="c${chapterFileIndex(volume.firstChapter)}.xhtml#volume-${volume.volume}"/>`;
+      const children = volume.chapters.map(chapter => {
+        order += 1;
+        return `<navPoint id="n${chapter}" playOrder="${order}"><navLabel><text>Глава ${chapter}</text></navLabel><content src="c${chapterFileIndex(chapter)}.xhtml#chapter-${chapter}"/></navPoint>`;
+      }).join('');
+      return `${root}${children}</navPoint>`;
     }).join('');
-    return `${root}${children}</navPoint>`;
-  }).join('')}</navMap></ncx>`);
+  })()}</navMap></ncx>`);
 
   for (let fileIndex = 1; fileIndex <= chapterCount; fileIndex += 1) {
     const targets = targetsByFile[fileIndex - 1]
