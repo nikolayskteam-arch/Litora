@@ -1224,6 +1224,11 @@ async function scrollEpubManagerTo(manager, top, isCurrent = () => true) {
   const container = manager?.container;
   if (!container) return false;
 
+  // display() may leave epub.js's one-shot silent-scroll flag set when the
+  // requested section was already at the current offset and no scroll event
+  // was emitted. Clear it before starting a new, observable navigation scroll.
+  if ('ignore' in manager) manager.ignore = false;
+
   const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
   const targetTop = Math.min(maxTop, Math.max(0, Number(top) || 0));
   const previousTop = container.scrollTop;
