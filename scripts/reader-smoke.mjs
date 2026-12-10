@@ -256,7 +256,35 @@ try {
   await page.waitForFunction(() => document.querySelector('#reader iframe')?.contentDocument?.body);
   console.log('PASS EPUB 3, first-click TOC navigation stress, full-book search, pagination');
 
-  await opened('epub2large','Тест EPUB 2 — 407 разделов');
+  await page.evaluate(() => {
+    window.__litoraOpenTimeline = [];
+    window.__litoraOpenStarted = false;
+    const record = () => {
+      if (!window.__litoraOpenStarted) return;
+      if (document.querySelectorAll('#side-panel .toc-item').length && !window.__litoraOpenTimeline.includes('toc')) {
+        window.__litoraOpenTimeline.push('toc');
+      }
+      if (document.querySelector('#reader .epub-container') && !window.__litoraOpenTimeline.includes('rendition')) {
+        window.__litoraOpenTimeline.push('rendition');
+      }
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(document.querySelector('#side-panel'), { subtree:true, childList:true, characterData:true });
+    observer.observe(document.querySelector('#reader'), { subtree:true, childList:true });
+    window.__litoraOpenObserver = observer;
+    document.querySelector('[data-book-id="testbook-epub2large"]').addEventListener('click', () => {
+      window.__litoraOpenStarted = true;
+      window.__litoraOpenTimeline = [];
+    }, { capture:true, once:true });
+  });
+  await page.click('[data-book-id="testbook-epub2large"]');
+  await page.waitForFunction(() => document.getElementById('toast').textContent === 'Открыта книга: Тест EPUB 2 — 407 разделов');
+  const openTimeline = await page.evaluate(() => {
+    window.__litoraOpenObserver?.disconnect();
+    return window.__litoraOpenTimeline;
+  });
+  assert.ok(openTimeline.indexOf('toc') >= 0 && openTimeline.indexOf('rendition') >= 0, `EPUB TOC and rendition should both appear during opening: ${openTimeline.join(' -> ')}`);
+  assert.ok(openTimeline.indexOf('toc') < openTimeline.indexOf('rendition'), `EPUB TOC must be rendered before the reader waits for full resource preparation: ${openTimeline.join(' -> ')}`);
   await page.click('[data-panel="toc"]');
   assert.equal(await page.locator('.toc-item').count(),419);
   const volumeSizes = [37,30,33,27,34,38,34,37,32,37,35,33];
