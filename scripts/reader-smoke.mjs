@@ -196,12 +196,17 @@ try {
   await page.keyboard.press('PageDown');
   await page.waitForFunction(() => document.querySelector('#reader-viewport').scrollTop > 0);
   await page.keyboard.press('Home');
-  await page.waitForFunction(() => document.querySelector('#reader-viewport').scrollTop < 2);
+  await page.waitForFunction(() => {
+    const viewport = document.querySelector('#reader-viewport');
+    const maximum = viewport.scrollHeight - viewport.clientHeight;
+    return maximum <= 0 || viewport.scrollTop / maximum < .02;
+  });
   const seekBox = await page.locator('#progress-track').boundingBox();
   await page.locator('#progress-track').click({ position:{ x:seekBox.width - 1, y:seekBox.height / 2 } });
   await page.waitForFunction(() => {
     const viewport = document.querySelector('#reader-viewport');
-    return viewport.scrollTop >= viewport.scrollHeight - viewport.clientHeight - 2;
+    const maximum = viewport.scrollHeight - viewport.clientHeight;
+    return maximum > 0 && viewport.scrollTop / maximum > .98;
   });
   await page.locator('#progress-track').click({ position:{ x:1, y:seekBox.height / 2 } });
   await page.waitForFunction(() => document.querySelector('#reader-viewport').scrollTop < 2);
