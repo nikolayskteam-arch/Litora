@@ -308,6 +308,34 @@ try {
   await page.waitForFunction(() => document.querySelector('#reader iframe')?.contentDocument?.body);
   console.log('PASS EPUB 3, first-click TOC navigation stress, full-book search, pagination');
 
+  const volumeSizes = [37,30,33,27,34,38,34,37,32,37,35,33];
+  const tocIndexForVolume = volume => volumeSizes.slice(0, volume - 1).reduce((sum, size) => sum + size + 1, 0);
+  const tocIndexForChapter = chapter => {
+    let firstChapter = 1;
+    let index = 0;
+    for (const size of volumeSizes) {
+      if (chapter >= firstChapter && chapter < firstChapter + size) {
+        return index + 1 + chapter - firstChapter;
+      }
+      index += size + 1;
+      firstChapter += size;
+    }
+    throw new Error(`Unknown EPUB 2 test chapter: ${chapter}`);
+  };
+  const waitForLargeTarget = async (anchorId, expectedText) => {
+    await page.waitForFunction(({ anchorId, expectedText }) => {
+      const host = document.querySelector('.epub-container')?.getBoundingClientRect();
+      return host && [...document.querySelectorAll('#reader iframe')].some(frame => {
+        const anchor = frame.contentDocument?.getElementById(anchorId);
+        const title = anchor?.querySelector('.target-title');
+        const rect = title?.getBoundingClientRect();
+        const frameRect = frame.getBoundingClientRect();
+        const top = rect && frameRect.top + rect.top;
+        return title?.textContent?.trim() === expectedText && rect?.height > 0
+          && top >= host.top - 8 && top < host.bottom;
+      });
+    }, { anchorId, expectedText }, { timeout:15000 });
+  };
   await page.evaluate(() => {
     window.__litoraOpenTimeline = [];
     window.__litoraOpenStarted = false;
@@ -359,34 +387,6 @@ try {
   assert.ok(openTimeline.indexOf('early-click') > openTimeline.indexOf('toc') && openTimeline.indexOf('early-click') < openTimeline.indexOf('rendition'), `A TOC click made during opening must be queued before rendition creation: ${openTimeline.join(' -> ')}`);
   await page.click('[data-panel="toc"]');
   assert.equal(await page.locator('.toc-item').count(),419);
-  const volumeSizes = [37,30,33,27,34,38,34,37,32,37,35,33];
-  const tocIndexForVolume = volume => volumeSizes.slice(0, volume - 1).reduce((sum, size) => sum + size + 1, 0);
-  const tocIndexForChapter = chapter => {
-    let firstChapter = 1;
-    let index = 0;
-    for (const size of volumeSizes) {
-      if (chapter >= firstChapter && chapter < firstChapter + size) {
-        return index + 1 + chapter - firstChapter;
-      }
-      index += size + 1;
-      firstChapter += size;
-    }
-    throw new Error(`Unknown EPUB 2 test chapter: ${chapter}`);
-  };
-  const waitForLargeTarget = async (anchorId, expectedText) => {
-    await page.waitForFunction(({ anchorId, expectedText }) => {
-      const host = document.querySelector('.epub-container')?.getBoundingClientRect();
-      return host && [...document.querySelectorAll('#reader iframe')].some(frame => {
-        const anchor = frame.contentDocument?.getElementById(anchorId);
-        const title = anchor?.querySelector('.target-title');
-        const rect = title?.getBoundingClientRect();
-        const frameRect = frame.getBoundingClientRect();
-        const top = rect && frameRect.top + rect.top;
-        return title?.textContent?.trim() === expectedText && rect?.height > 0
-          && top >= host.top - 8 && top < host.bottom;
-      });
-    }, { anchorId, expectedText }, { timeout:15000 });
-  };
   // Each jump is a single click. The first volume and its first chapters share
   // XHTML files; the test verifies the exact nested NCX anchor, not just that
   // some heading from the same spine document became visible.
