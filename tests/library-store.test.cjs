@@ -147,3 +147,23 @@ test('deleting a book keeps its bytes for the recovery snapshot and retires them
   await store.save({ ...state, settings: { theme:'light' } });
   await assert.rejects(fs.access(bytes), { code:'ENOENT' });
 });
+
+test('detects corrupted stored bytes, refuses a corrupt backup, and repairs on duplicate import', async t => {
+  const { dir, root, store, add } = await library(t);
+  const book = await add('original.txt', 'trusted contents');
+  const storedPath = path.join(root, 'books', book.file);
+  await fs.writeFile(storedPath, 'corrupted contents');
+
+  await assert.rejects(store.readBook(book.id), /Файл книги повреждён/);
+  const archive = path.join(dir, 'existing-backup.zip');
+  await fs.writeFile(archive, 'keep this backup');
+  await assert.rejects(store.exportZip(archive), /Файл книги повреждён/);
+  assert.equal(await fs.readFile(archive, 'utf8'), 'keep this backup');
+
+  const replacement = path.join(dir, 'replacement.txt');
+  await fs.writeFile(replacement, 'trusted contents');
+  const result = await store.addFiles([replacement]);
+  assert.equal(result.newCount, 0);
+  assert.equal((await store.readBook(book.id)).bytes.toString(), 'trusted contents');
+  assert.notEqual((await store.snapshot()).books[0].file, book.file);
+});

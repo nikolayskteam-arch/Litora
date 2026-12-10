@@ -42,6 +42,12 @@ async function exists(file) {
   catch (err) { if (err.code === 'ENOENT') return false; throw err; }
 }
 
+async function sha256File(file) {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
 async function chooseRoot(portableDir, userDataRoot) {
   if (!portableDir) return userDataRoot;
   const preferred = path.join(portableDir, 'LitoraData');
@@ -154,15 +160,15 @@ function createStore(root) {
         await pipeline(createReadStream(source), checkedBytes(MAX_BOOK, hash), createWriteStream(dest, { flags: 'wx' }));
         const sha256 = hash.digest('hex');
         let book = state.books.find(b => b.sha256 === sha256);
-        if (book && await exists(path.join(booksDir, book.file))) {
-          await fs.unlink(dest);
+        if (book) {
+          const existing = path.join(booksDir, book.file);
+          const existingIsValid = await exists(existing) && await sha256File(existing) === sha256;
+          if (existingIsValid) await fs.unlink(dest);
+          else book.file = fileName;
         } else {
-          if (book) book.file = fileName;
-          else {
-            book = cleanBook({ id, name, file: fileName, format, title: path.basename(name, suffix), sha256 });
-            state.books.unshift(book);
-            newCount++;
-          }
+          book = cleanBook({ id, name, file: fileName, format, title: path.basename(name, suffix), sha256 });
+          state.books.unshift(book);
+          newCount++;
         }
         added.push(book);
       }
@@ -191,7 +197,16 @@ function createStore(root) {
       const { size } = await fs.stat(source);
       total += size;
       if (size > MAX_BOOK || total > MAX_EXPANDED) throw new Error('Библиотека превышает допустимый размер резервной копии');
-      const data = Readable.from((async function* () { yield* createReadStream(source); })());
+      const data = Readable.from((async function* () {
+        const hash = crypto.createHash('sha256');
+        for await (const chunk of createReadStream(source)) {
+          hash.update(chunk);
+          yield chunk;
+        }
+        if (book.sha256 && hash.digest('hex') !== book.sha256) {
+          throw new Error('Файл книги повреждён: ' + book.name);
+        }
+      })());
       zip.file('books/' + book.file, data);
     }
     zip.file('library.json', manifest);
@@ -283,7 +298,11 @@ function createStore(root) {
     async readBook(id) {
       const book = (await read()).books.find(b => b.id === id);
       if (!book) throw new Error('Книга не найдена в библиотеке');
-      return { name: book.name, format: book.format, bytes: await fs.readFile(path.join(booksDir, book.file)) };
+      const bytes = await fs.readFile(path.join(booksDir, book.file));
+      if (book.sha256 && crypto.createHash('sha256').update(bytes).digest('hex') !== book.sha256) {
+        throw new Error('Файл книги повреждён: ' + book.name);
+      }
+      return { name: book.name, format: book.format, bytes };
     },
     async remove(id) {
       const state = await read();

@@ -4,6 +4,7 @@
 - Reworked automatic scrolling to advance the actual scroll position by elapsed time, guard stale animation frames, and stop at the end or when the scroll target stalls.
 - Stop automatic scrolling before TOC, bookmark, and search navigation so a chapter jump cannot be immediately scrolled away.
 - Improved chapter-navigation error feedback and extended Chromium coverage for EPUB auto-scroll followed by a TOC jump.
+- Verify stored book hashes when reading and exporting backups; duplicate imports repair corrupted local book bytes instead of silently deduplicating against them.
 - Bumped the portable Windows build to 1.10.1 so the fixed build is distinguishable from the original 1.10.0 artifact.
 
 ## 1.10.0 — EPUB progress and reader controls
