@@ -557,12 +557,12 @@ try {
       );
     }
   }
-  const autoStart = await page.locator('.epub-container').evaluate(element => element.scrollTop);
+  const epubAutoStart = await page.locator('.epub-container').evaluate(element => element.scrollTop);
   await page.click('#auto-scroll-toggle');
   await page.waitForFunction(before => {
     const container = document.querySelector('.epub-container');
     return container && container.scrollTop > before + 1;
-  }, autoStart, { timeout:5000 });
+  }, epubAutoStart, { timeout:5000 });
   await page.click(`.toc-item:nth-child(${tocIndexForChapter(374) + 1})`);
   await waitForLargeTarget('chapter-374', 'Глава 374');
   await page.waitForFunction(() =>
