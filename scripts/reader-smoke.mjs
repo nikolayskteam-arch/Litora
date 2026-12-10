@@ -243,10 +243,8 @@ try {
     { timeout:30000 }
   );
   await page.waitForFunction(() => document.querySelectorAll('.toc-item').length === 419);
-  await page.evaluate(() => {
-    const container = document.querySelector('.epub-container');
-    container.scrollBy({ top:Math.max(180, container.clientHeight * 1.25), behavior:'instant' });
-  });
+  await page.click('.toc-item:nth-child(5)');
+  await page.waitForFunction(() => document.querySelector('.toc-item.active')?.dataset.tocIndex === '4');
   await page.waitForFunction(() => Number.parseInt(document.querySelector('#progress-label').textContent, 10) > 0, null, { timeout:5000 });
   const tocSnapshots = await page.evaluate(() => {
     window.__litoraTocObserver?.disconnect();

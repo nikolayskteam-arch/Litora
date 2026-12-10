@@ -11,7 +11,7 @@ export function getEpubProgress(location, book) {
   const start = location.start;
   if (!start) return null;
   const locations = book?.locations;
-  if (start.cfi && locations && typeof locations.length === 'function' && locations.length() > 0) {
+  if (start.cfi && locations && Number(locations.total) > 0 && typeof locations.length === 'function' && locations.length() > 0) {
     const exact = typeof locations.percentageFromCfi === 'function' ? locations.percentageFromCfi(start.cfi) : Number(start.percentage);
     if (Number.isFinite(exact)) return Math.max(0, Math.min(1, exact));
   }
