@@ -1308,8 +1308,10 @@ async function waitForEpubManagerQueue(manager, isCurrent = () => true, timeout 
   }
 
   const deadline = Date.now() + timeout;
+  let stableRounds = 0;
   while (Date.now() < deadline) {
     if (!isCurrent()) return false;
+    clearEpubManagerTrim(manager);
     const remaining = deadline - Date.now();
     await new Promise((resolve, reject) => {
       const timer = setTimeout(
@@ -1325,7 +1327,16 @@ async function waitForEpubManagerQueue(manager, isCurrent = () => true, timeout 
     await waitForEpubLayout();
 
     const pending = typeof queue.length === 'function' ? queue.length() : 0;
-    if (!queue.running && pending === 0) return true;
+    if (!queue.running && pending === 0) {
+      // A manager task can enqueue view.destroy() behind this barrier. Require
+      // several quiet rounds, separated by the scroll debounce window, before
+      // trusting a cached iframe.
+      stableRounds += 1;
+      if (stableRounds >= 3) return true;
+      await delay(35);
+    } else {
+      stableRounds = 0;
+    }
   }
 
   throw new Error('EPUB: менеджер прокрутки не завершил обновление');
@@ -1412,6 +1423,82 @@ function clearEpubManagerTrim(manager) {
     clearTimeout(manager.trimTimeout);
     manager.trimTimeout = undefined;
   }
+}
+
+const epubManagerCleanupGuards = new WeakMap();
+
+function protectEpubSectionFromManagerCleanup(manager, section) {
+  if (!manager || !section || typeof manager.update !== 'function') return () => {};
+
+  let guard = epubManagerCleanupGuards.get(manager);
+  if (!guard) {
+    const originalUpdate = manager.update;
+    const originalErase = manager.erase;
+    const protectedSections = new Map();
+
+    const wrappedUpdate = function (...args) {
+      const views = this.views;
+      if (!views || typeof views.all !== 'function' || !protectedSections.size) {
+        return originalUpdate.apply(this, args);
+      }
+
+      // update() synchronously snapshots views.all() and may enqueue
+      // view.destroy() for entries it considers offscreen. Exclude the active
+      // target only for that synchronous pass; keep the manager's real view
+      // collection intact for navigation and rendering code.
+      const hadOwnAll = Object.prototype.hasOwnProperty.call(views, 'all');
+      const originalAll = views.all;
+      const snapshot = originalAll.call(views);
+      const filtered = snapshot.filter(view => !protectedSections.has(view?.section?.index));
+      if (filtered.length === snapshot.length) {
+        return originalUpdate.apply(this, args);
+      }
+
+      views.all = () => filtered;
+      try {
+        return originalUpdate.apply(this, args);
+      } finally {
+        if (hadOwnAll) views.all = originalAll;
+        else delete views.all;
+      }
+    };
+
+    const wrappedErase = function (view, ...args) {
+      if (protectedSections.has(view?.section?.index)) {
+        console.debug('Litora: skipped trimming the active EPUB target view', {
+          section: view.section?.href,
+          sectionIndex: view.section?.index
+        });
+        return;
+      }
+      return typeof originalErase === 'function'
+        ? originalErase.call(this, view, ...args)
+        : undefined;
+    };
+
+    manager.update = wrappedUpdate;
+    if (typeof originalErase === 'function') manager.erase = wrappedErase;
+    guard = { originalUpdate, originalErase, wrappedUpdate, wrappedErase, protectedSections };
+    epubManagerCleanupGuards.set(manager, guard);
+  }
+
+  const sectionIndex = section.index;
+  guard.protectedSections.set(sectionIndex, (guard.protectedSections.get(sectionIndex) || 0) + 1);
+  let released = false;
+
+  return () => {
+    if (released) return;
+    released = true;
+    const count = guard.protectedSections.get(sectionIndex) || 0;
+    if (count <= 1) guard.protectedSections.delete(sectionIndex);
+    else guard.protectedSections.set(sectionIndex, count - 1);
+
+    if (guard.protectedSections.size === 0) {
+      if (manager.update === guard.wrappedUpdate) manager.update = guard.originalUpdate;
+      if (manager.erase === guard.wrappedErase) manager.erase = guard.originalErase;
+      epubManagerCleanupGuards.delete(manager);
+    }
+  };
 }
 
 async function waitForEpubSectionView(manager, section, isCurrent, timeout = 12000) {
@@ -1572,8 +1659,22 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   // view to its beginning before applying a fragment. Reusing that path is
   // the visible "chapter start -> requested anchor" jump. If the view exists,
   // keep it in place and scroll directly to the target anchor.
+  // ContinuousViewManager.update() queues destroy() for offscreen views while
+  // a new iframe may still be rendering. Keep the requested section out of
+  // those cleanup passes until its anchor has been positioned.
+  const releaseTargetViewGuard = protectEpubSectionFromManagerCleanup(manager, section);
+  try {
   const target = fragment ? `${section.href}#${fragment}` : section.href;
   const ensureTargetView = async () => {
+    // Drain queued continuous-manager work before inspecting a cached view.
+    // In particular, update() can have queued view.destroy() while the old
+    // iframe still looks connected; reusing it before that task settles races
+    // the next TOC click and leaves a displayed:false view with no iframe.
+    clearEpubManagerTrim(manager);
+    await waitForEpubManagerQueue(manager, isCurrent);
+    if (!isCurrent()) return null;
+    clearEpubManagerTrim(manager);
+
     let candidate = getEpubSectionView(manager, section);
     if (isEpubSectionViewAttached(candidate)) return candidate;
 
@@ -1597,10 +1698,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
       }
     }
 
-    // Flush older manager work, then prevent its delayed trim from racing
-    // the render of this target. The timer can be scheduled again by the
-    // manager's update() while display() is resolving, so clear it at each
-    // hand-off and keep clearing it while the target iframe finishes loading.
+    // A delayed trim must not race the render of this target.
     clearEpubManagerTrim(manager);
     await waitForEpubManagerQueue(manager, isCurrent);
     if (!isCurrent()) return null;
@@ -1759,6 +1857,10 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   }
 
   throw new Error(`Не удалось перейти к якорю #${fragment} в ${section.href}`);
+  } finally {
+    clearEpubManagerTrim(manager);
+    releaseTargetViewGuard();
+  }
 }
 
 async function scrollEpubAnchor(manager, view, anchor, isCurrent = () => true) {
@@ -1895,14 +1997,28 @@ async function searchBook() {
       if (state.epub) {
         const book = state.epub;
         $('footer-status').textContent = 'Поиск по главам…';
+        console.info('Litora: EPUB search started', {
+          query,
+          sections: book.spine.spineItems.length
+        });
         for (const section of book.spine.spineItems) {
           // A separate document avoids racing epub.js rendering and location indexing.
+          console.info('Litora: EPUB search loading section', {
+            href: section.href,
+            index: section.index
+          });
           const doc = await book.load(section.href);
           if (sequence !== state.searchSequence) return;
+          console.info('Litora: EPUB search loaded section', {
+            href: section.href,
+            hasBody: Boolean(doc?.body),
+            textLength: (doc?.body || doc?.documentElement)?.textContent?.length || 0
+          });
           for (const range of findTextRanges(doc.body || doc.documentElement, query)) {
             hits.push(section.cfiFromRange(range));
           }
         }
+        console.info('Litora: EPUB search indexed', { query, hits: hits.length });
       } else {
         for (const range of findTextRanges($('reader'), query)) hits.push(range);
       }
@@ -1913,7 +2029,16 @@ async function searchBook() {
     state.searchIndex = (state.searchIndex + 1) % hits.length;
     const hit = hits[state.searchIndex];
     if (typeof hit === 'string') {
+      console.info('Litora: EPUB search navigating to result', {
+        index: state.searchIndex,
+        total: hits.length,
+        cfi: hit
+      });
       const target = await displayEpubPosition(state.rendition, hit);
+      console.info('Litora: EPUB search navigation returned', {
+        hasRange: Boolean(target),
+        stillCurrent: sequence === state.searchSequence
+      });
       if (sequence !== state.searchSequence || target === undefined) return;
       const range = target || state.rendition.getRange(hit);
       const selection = range?.startContainer.ownerDocument.getSelection();
