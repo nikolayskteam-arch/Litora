@@ -21,22 +21,59 @@ async function epub() {
 async function epub2Large() {
   const zip = new JSZip();
   const chapterCount = 407;
+  // Match the supplied EPUB's NCX shape: 12 volume-level entries with 407
+  // nested chapter entries, 407 spine documents, and 404 linked XHTML files.
+  const volumeSizes = [37,30,33,27,34,38,34,37,32,37,35,33];
+  const chapterFileIndex = chapter => chapter <= 6 ? Math.ceil(chapter / 2) : chapter - 3;
+  const volumes = [];
+  let nextChapter = 1;
+  for (let volume = 1; volume <= volumeSizes.length; volume += 1) {
+    const firstChapter = nextChapter;
+    const chapters = Array.from({ length: volumeSizes[volume - 1] }, (_, index) => firstChapter + index);
+    volumes.push({ volume, firstChapter, chapters });
+    nextChapter += volumeSizes[volume - 1];
+  }
+  assert.equal(nextChapter, chapterCount + 1);
   zip.file('mimetype', 'application/epub+zip');
   zip.file('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
   zip.file('OPS/content.opf', `<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="bookid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">litora-epub2-large</dc:identifier><dc:title>Тест EPUB 2 — 407 разделов</dc:title><dc:language>ru</dc:language></metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>${Array.from({length:chapterCount},(_,i)=>`<item id="c${i+1}" href="c${i+1}.xhtml" media-type="application/xhtml+xml"/>`).join('')}</manifest><spine toc="ncx">${Array.from({length:chapterCount},(_,i)=>`<itemref idref="c${i+1}"/>`).join('')}</spine></package>`);
-  const nav = [];
-  for (let chapter = 1; chapter <= chapterCount; chapter += 1) {
-    nav.push({ chapter, anchor:`heading-${chapter}`, label:`Глава ${chapter}` });
-    // The real EPUB has 419 NCX links for 407 spine documents: some documents
-    // contain more than one navigable heading. Mirror that shape in the fixture.
-    if (chapter <= 12) nav.push({ chapter, anchor:`extra-${chapter}`, label:`Дополнительный раздел ${chapter}` });
+
+  const targetsByFile = Array.from({ length: chapterCount }, () => []);
+  for (const volume of volumes) {
+    targetsByFile[chapterFileIndex(volume.firstChapter) - 1].push({
+      id: `volume-${volume.volume}`, label: `Том ${volume.volume}`
+    });
+    for (const chapter of volume.chapters) {
+      targetsByFile[chapterFileIndex(chapter) - 1].push({
+        id: `chapter-${chapter}`, label: `Глава ${chapter}`
+      });
+    }
   }
-  zip.file('OPS/toc.ncx', `<?xml version="1.0" encoding="UTF-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="litora-epub2-large"/></head><docTitle><text>Тест EPUB 2 — 407 разделов</text></docTitle><navMap>${nav.map((item,i)=>`<navPoint id="n${i+1}" playOrder="${i+1}"><navLabel><text>${item.label}</text></navLabel><content src="c${item.chapter}.xhtml#${item.anchor}"/></navPoint>`).join('')}</navMap></ncx>`);
-  for (let chapter = 1; chapter <= chapterCount; chapter += 1) {
-    const extra = chapter <= 12 ? `<p id="extra-${chapter}">Дополнительный раздел ${chapter}</p>` : '';
-    const quote = chapter === chapterCount ? '<p>Уникальная цитата для закладки 407. Этот фрагмент должен открываться по сохранённой закладке.</p>' : '';
-    const body = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Глава ${chapter}</title></head><body><h1 id="heading-${chapter}">Глава ${chapter}</h1>${extra}${'<p>Длинный текст для проверки непрерывной прокрутки и последовательного перехода между документами EPUB.</p>'.repeat(14)}${quote}</body></html>`;
-    zip.file(`OPS/c${chapter}.xhtml`, body);
+
+  zip.file('OPS/toc.ncx', `<?xml version="1.0" encoding="UTF-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="litora-epub2-large"/></head><docTitle><text>Тест EPUB 2 — 407 разделов</text></docTitle><navMap>${(() => {
+    let order = 0;
+    return volumes.map(volume => {
+      const root = `<navPoint id="v${volume.volume}" playOrder="${++order}"><navLabel><text>Том ${volume.volume}</text></navLabel><content src="c${chapterFileIndex(volume.firstChapter)}.xhtml#volume-${volume.volume}"/>`;
+      const children = volume.chapters.map(chapter => {
+        order += 1;
+        return `<navPoint id="n${chapter}" playOrder="${order}"><navLabel><text>Глава ${chapter}</text></navLabel><content src="c${chapterFileIndex(chapter)}.xhtml#chapter-${chapter}"/></navPoint>`;
+      }).join('');
+      return `${root}${children}</navPoint>`;
+    }).join('');
+  })()}</navMap></ncx>`);
+
+  for (let fileIndex = 1; fileIndex <= chapterCount; fileIndex += 1) {
+    const targets = targetsByFile[fileIndex - 1]
+      .map((target, index) => `${index ? '<p>Текст между логическими главами в одном XHTML-файле.</p>'.repeat(14) : ''}<div id="${target.id}" class="toc-target"><p class="target-title">${target.label}</p></div>`)
+      .join('');
+    const quote = fileIndex === chapterFileIndex(chapterCount)
+      ? '<p>Уникальная цитата для закладки 407. Этот фрагмент должен открываться по сохранённой закладке.</p>'
+      : '';
+    const preamble = targetsByFile[fileIndex - 1].length > 1
+      ? '<p>Вступительный текст перед первой логической главой в этом XHTML-файле.</p>'.repeat(14)
+      : '';
+    const body = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Раздел ${fileIndex}</title></head><body>${preamble}<div class="toc-targets">${targets}</div>${'<p>Длинный текст для проверки непрерывной прокрутки и последовательного перехода между документами EPUB.</p>'.repeat(14)}${quote}</body></html>`;
+    zip.file(`OPS/c${fileIndex}.xhtml`, body);
   }
   return packed(zip);
 }
@@ -88,7 +125,10 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', err => { errors.push(err.message); console.error('Page error:', err.message); });
-  page.on('console', msg => { if (msg.type() === 'error') console.error('Renderer:', msg.text().slice(0, 400)); });
+  page.on('console', msg => {
+    if (msg.type() === 'error') console.error('Renderer:', msg.text().slice(0, 400));
+    else if (msg.text().startsWith('Litora: EPUB') || msg.text().startsWith('Litora: TOC')) console.log('Renderer:', msg.text().slice(0, 1200));
+  });
   const external = [];
   page.on('request', request => { if (/^https?:/.test(request.url())) external.push(request.url()); });
   // Only the native file chooser/IPC boundary is substituted. Decoders,
@@ -113,7 +153,24 @@ try {
   await page.goto(process.env.LITORA_READER_HTML ? pathToFileURL(process.env.LITORA_READER_HTML).href : new URL('../dist/index.html', import.meta.url).href);
   const opened = async (fmt, title = fmt) => {
     await page.click(`[data-book-id="testbook-${fmt}"]`);
-    await page.waitForFunction(title => document.getElementById('toast').textContent === 'Открыта книга: ' + title, title);
+    try {
+      await page.waitForFunction(
+        title => document.getElementById('toast').textContent === 'Открыта книга: ' + title,
+        title,
+        { timeout:fmt.startsWith('epub') ? 30000 : 10000 }
+      );
+    } catch (error) {
+      const snapshot = await page.evaluate(() => ({
+        toast:document.getElementById('toast')?.textContent,
+        footer:document.getElementById('footer-status')?.textContent,
+        tocCount:document.querySelectorAll('.toc-item').length,
+        tocText:document.querySelector('#side-panel')?.innerText?.slice(0,300),
+        readerText:document.querySelector('#reader')?.innerText?.slice(0,300),
+        hasEpubContainer:Boolean(document.querySelector('#reader .epub-container'))
+      }));
+      console.error('OPEN DIAGNOSTIC', fmt, JSON.stringify(snapshot));
+      throw error;
+    }
   };
   const search = async text => { await page.locator('#book-search').fill(text); await page.locator('#book-search').press('Enter'); };
   const footer = async text => page.waitForFunction(text => document.querySelector('#footer-status').textContent === text, text);
@@ -142,6 +199,30 @@ try {
   assert.match(await page.locator('#side-panel').innerText(),/Подглава/);
   await page.click('a[href="#fb2-note"]');
   assert.match(await page.locator('#fb2-note').innerText(), /Текст примечания/);
+  await page.evaluate(() => {
+    window.__litoraTocSnapshots = [];
+    const panel = document.querySelector('#side-panel');
+    window.__litoraTocSnapshots.push(panel.innerText);
+    window.__litoraTocObserver = new MutationObserver(() => {
+      window.__litoraTocSnapshots.push(panel.innerText);
+    });
+    window.__litoraTocObserver.observe(panel, { subtree:true, childList:true, characterData:true });
+  });
+  await page.click('[data-book-id="testbook-epub2large"]');
+  await page.waitForFunction(
+    () => document.getElementById('toast').textContent === 'Открыта книга: Тест EPUB 2 — 407 разделов',
+    null,
+    { timeout:30000 }
+  );
+  await page.waitForFunction(() => document.querySelectorAll('.toc-item').length === 419);
+  const tocSnapshots = await page.evaluate(() => {
+    window.__litoraTocObserver?.disconnect();
+    return window.__litoraTocSnapshots;
+  });
+  assert.ok(tocSnapshots.some(text => text.includes('Загружаем оглавление EPUB')), 'EPUB opening should show a loading state instead of a false empty-TOC message');
+  assert.ok(tocSnapshots.every(text => !text.includes('Оглавление не найдено')), 'switching FB2 -> EPUB must not report that its TOC is missing while it is loading');
+  console.log('PASS FB2 -> EPUB, TOC loading state and navigation refresh');
+  await opened('fb2','Тест FB2');
   console.log('PASS FB2, nested chapter and footnote');
   for (const [fmt, text] of [['md','Жирный'],['rtf','Привет'],['docx','Строка DOCX']]) {
     await opened(fmt); assert.ok((await page.locator('#reader').innerText()).includes(text));
@@ -176,15 +257,43 @@ try {
     const top = rect && frameRect.top + rect.top;
     return host && heading?.textContent === 'Глава 1' && top >= host.top - 4 && top < host.bottom;
   }));
+  await page.waitForFunction(() => document.querySelector('.toc-item.active')?.dataset.tocIndex === '0');
   const waitForChapter = async chapter => {
-    await page.waitForFunction(chapter => {
-      const host = document.querySelector('.epub-container')?.getBoundingClientRect();
-      return host && [...document.querySelectorAll('#reader iframe')].some(f => {
-        const h = f.contentDocument?.getElementById('heading');
-        const y = h && f.getBoundingClientRect().top + h.getBoundingClientRect().top;
-        return h?.textContent === `Глава ${chapter}` && y >= host.top - 4 && y < host.bottom;
-      });
-    }, chapter);
+    try {
+      await page.waitForFunction(chapter => {
+        const host = document.querySelector('.epub-container')?.getBoundingClientRect();
+        return host && [...document.querySelectorAll('#reader iframe')].some(f => {
+          const h = f.contentDocument?.getElementById('heading');
+          const y = h && f.getBoundingClientRect().top + h.getBoundingClientRect().top;
+          return h?.textContent === `Глава ${chapter}` && y >= host.top - 4 && y < host.bottom;
+        });
+      }, chapter);
+      await page.waitForFunction(chapter =>
+        document.querySelector('.toc-item.active')?.dataset.tocIndex === String(chapter - 1),
+        chapter
+      );
+    } catch (error) {
+      const snapshot = await page.evaluate(chapter => ({
+        chapter,
+        toast:document.getElementById('toast')?.textContent,
+        footer:document.getElementById('footer-status')?.textContent,
+        active:document.querySelector('.toc-item.active')?.dataset.tocIndex,
+        tocCount:document.querySelectorAll('.toc-item').length,
+        scrollTop:document.querySelector('.epub-container')?.scrollTop,
+        frames:[...document.querySelectorAll('#reader iframe')].map(frame => {
+          const heading = frame.contentDocument?.getElementById('heading');
+          const rect = heading?.getBoundingClientRect();
+          return {
+            href:frame.contentWindow?.location?.href,
+            connected:frame.isConnected,
+            heading:heading?.textContent,
+            top:rect && frame.getBoundingClientRect().top + rect.top
+          };
+        })
+      }), chapter);
+      console.error('CHAPTER DIAGNOSTIC', JSON.stringify(snapshot));
+      throw error;
+    }
   };
   await page.click('.toc-item:nth-child(4)');
   await waitForChapter(4);
@@ -199,25 +308,202 @@ try {
   await page.waitForFunction(() => document.querySelector('#reader iframe')?.contentDocument?.body);
   console.log('PASS EPUB 3, first-click TOC navigation stress, full-book search, pagination');
 
-  await opened('epub2large','Тест EPUB 2 — 407 разделов');
+  await page.click('[data-panel="toc"]');
+  const volumeSizes = [37,30,33,27,34,38,34,37,32,37,35,33];
+  const tocIndexForVolume = volume => volumeSizes.slice(0, volume - 1).reduce((sum, size) => sum + size + 1, 0);
+  const tocIndexForChapter = chapter => {
+    let firstChapter = 1;
+    let index = 0;
+    for (const size of volumeSizes) {
+      if (chapter >= firstChapter && chapter < firstChapter + size) {
+        return index + 1 + chapter - firstChapter;
+      }
+      index += size + 1;
+      firstChapter += size;
+    }
+    throw new Error(`Unknown EPUB 2 test chapter: ${chapter}`);
+  };
+  const waitForLargeTarget = async (anchorId, expectedText) => {
+    try {
+      await page.waitForFunction(({ anchorId, expectedText }) => {
+        const host = document.querySelector('.epub-container')?.getBoundingClientRect();
+        return host && [...document.querySelectorAll('#reader iframe')].some(frame => {
+          const anchor = frame.contentDocument?.getElementById(anchorId);
+          const title = anchor?.querySelector('.target-title');
+          const rect = title?.getBoundingClientRect();
+          const frameRect = frame.getBoundingClientRect();
+          const top = rect && frameRect.top + rect.top;
+          return title?.textContent?.trim() === expectedText && rect?.height > 0
+            && top >= host.top - 8 && top < host.bottom;
+        });
+      }, { anchorId, expectedText }, { timeout:15000 });
+    } catch (error) {
+      const snapshot = await page.evaluate(({ anchorId }) => ({
+        toast:document.getElementById('toast')?.textContent,
+        footer:document.getElementById('footer-status')?.textContent,
+        active:document.querySelector('.toc-item.active')?.dataset.tocIndex,
+        scrollTop:document.querySelector('.epub-container')?.scrollTop,
+        frames:[...document.querySelectorAll('#reader iframe')].map(frame => {
+          const anchor = frame.contentDocument?.getElementById(anchorId);
+          const title = anchor?.querySelector('.target-title');
+          const rect = title?.getBoundingClientRect();
+          return {
+            href:frame.contentWindow?.location?.href,
+            connected:frame.isConnected,
+            anchorFound:Boolean(anchor),
+            title:title?.textContent?.trim(),
+            titleHeight:rect?.height,
+            top:rect && frame.getBoundingClientRect().top + rect.top
+          };
+        })
+      }), { anchorId });
+      console.error('LARGE TARGET DIAGNOSTIC', JSON.stringify(snapshot));
+      throw error;
+    }
+  };
+  await page.evaluate(() => {
+    window.__litoraOpenTimeline = [];
+    window.__litoraOpenStarted = false;
+    window.__litoraEarlyClickQueued = false;
+    const record = () => {
+      if (!window.__litoraOpenStarted) return;
+      const hasToc = document.querySelectorAll('#side-panel .toc-item').length > 0;
+      const hasRendition = Boolean(document.querySelector('#reader .epub-container'));
+      if (hasToc && !window.__litoraOpenTimeline.includes('toc')) {
+        window.__litoraOpenTimeline.push('toc');
+      }
+      // Click chapter 4 as soon as the TOC appears, before epub.js has created
+      // the rendition. Litora must retain this click and execute it after open.
+      if (hasToc && !hasRendition && !window.__litoraEarlyClickQueued) {
+        const chapter4 = document.querySelectorAll('#side-panel .toc-item')[4];
+        if (chapter4) {
+          window.__litoraEarlyClickQueued = true;
+          window.__litoraOpenTimeline.push('early-click');
+          chapter4.click();
+        }
+      }
+      if (hasRendition && !window.__litoraOpenTimeline.includes('rendition')) {
+        window.__litoraOpenTimeline.push('rendition');
+      }
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(document.querySelector('#side-panel'), { subtree:true, childList:true, characterData:true });
+    observer.observe(document.querySelector('#reader'), { subtree:true, childList:true });
+    window.__litoraOpenObserver = observer;
+    document.querySelector('[data-book-id="testbook-epub2large"]').addEventListener('click', () => {
+      window.__litoraOpenStarted = true;
+      window.__litoraOpenTimeline = [];
+    }, { capture:true, once:true });
+  });
+  await page.click('[data-book-id="testbook-epub2large"]');
+  await page.waitForFunction(
+    () => document.getElementById('toast').textContent === 'Открыта книга: Тест EPUB 2 — 407 разделов',
+    null,
+    { timeout:30000 }
+  );
+  await waitForLargeTarget('chapter-4', 'Глава 4');
+  await page.waitForFunction(() => document.querySelector('.toc-item.active')?.dataset.tocIndex === '4');
+  const openTimeline = await page.evaluate(() => {
+    window.__litoraOpenObserver?.disconnect();
+    return window.__litoraOpenTimeline;
+  });
+  assert.ok(openTimeline.indexOf('toc') >= 0 && openTimeline.indexOf('rendition') >= 0, `EPUB TOC and rendition should both appear during opening: ${openTimeline.join(' -> ')}`);
+  assert.ok(openTimeline.indexOf('toc') < openTimeline.indexOf('rendition'), `EPUB TOC must be rendered before the reader waits for full resource preparation: ${openTimeline.join(' -> ')}`);
+  assert.ok(openTimeline.indexOf('early-click') > openTimeline.indexOf('toc') && openTimeline.indexOf('early-click') < openTimeline.indexOf('rendition'), `A TOC click made during opening must be queued before rendition creation: ${openTimeline.join(' -> ')}`);
   await page.click('[data-panel="toc"]');
   assert.equal(await page.locator('.toc-item').count(),419);
-  const tocIndexForChapter = chapter => chapter - 1 + Math.min(chapter - 1, 12);
-  const waitForLargeChapter = async chapter => {
-    await page.waitForFunction(chapter => {
-      const host = document.querySelector('.epub-container')?.getBoundingClientRect();
-      return host && [...document.querySelectorAll('#reader iframe')].some(frame => {
-        const heading = frame.contentDocument?.getElementById(`heading-${chapter}`);
-        const rect = heading?.getBoundingClientRect();
+  // Each jump is a single click. The first volume and its first chapters share
+  // XHTML files; the test verifies the exact nested NCX anchor, not just that
+  // some heading from the same spine document became visible.
+  const chapterJumps = [
+    { index:tocIndexForVolume(1), anchor:'volume-1', label:'Том 1' },
+    { index:tocIndexForChapter(1), anchor:'chapter-1', label:'Глава 1' },
+    { index:tocIndexForChapter(2), anchor:'chapter-2', label:'Глава 2' },
+    { index:tocIndexForChapter(3), anchor:'chapter-3', label:'Глава 3' },
+    { index:tocIndexForChapter(4), anchor:'chapter-4', label:'Глава 4' },
+    { index:tocIndexForVolume(2), anchor:'volume-2', label:'Том 2' },
+    { index:tocIndexForChapter(38), anchor:'chapter-38', label:'Глава 38' },
+    { index:tocIndexForChapter(407), anchor:'chapter-407', label:'Глава 407' },
+    { index:tocIndexForVolume(12), anchor:'volume-12', label:'Том 12' },
+    { index:tocIndexForChapter(374), anchor:'chapter-374', label:'Глава 374' },
+    { index:tocIndexForChapter(407), anchor:'chapter-407', label:'Глава 407' },
+    { index:tocIndexForChapter(3), anchor:'chapter-3', label:'Глава 3' },
+    { index:tocIndexForChapter(4), anchor:'chapter-4', label:'Глава 4' },
+    { index:tocIndexForVolume(1), anchor:'volume-1', label:'Том 1' },
+    { index:tocIndexForChapter(2), anchor:'chapter-2', label:'Глава 2' }
+  ];
+  for (const jump of chapterJumps) {
+    let previousActiveIndex = -1;
+    let sectionStartTop = null;
+    if (jump.label === 'Глава 4') {
+      // Chapter 3 and chapter 4 share one XHTML file. epub.js first reports
+      // the resource-level relocation; the TOC must not briefly select chapter 3.
+      previousActiveIndex = await page.locator('.toc-item.active')
+        .evaluate(element => Number(element.dataset.tocIndex)).catch(() => -1);
+      const before = await page.evaluate(() => {
+        const container = document.querySelector('.epub-container');
+        const frame = [...document.querySelectorAll('#reader iframe')]
+          .find(item => item.contentDocument?.getElementById('chapter-4'));
+        if (!container || !frame) return null;
+        const containerRect = container.getBoundingClientRect();
         const frameRect = frame.getBoundingClientRect();
-        const top = rect && frameRect.top + rect.top;
-        return rect && rect.height > 0 && top >= host.top - 8 && top < host.bottom;
+        return {
+          current: container.scrollTop,
+          sectionStart: container.scrollTop + frameRect.top - containerRect.top
+        };
       });
-    }, chapter, { timeout:15000 });
-  };
-  for (const chapter of [4,407,2,407,13,4,406,1,407,3,200,407]) {
-    await page.click(`.toc-item:nth-child(${tocIndexForChapter(chapter) + 1})`);
-    await waitForLargeChapter(chapter);
+      assert.ok(before, 'same-XHTML test view should already be rendered');
+      sectionStartTop = before.sectionStart;
+      assert.ok(
+        Math.abs(before.current - sectionStartTop) > 80,
+        'same-XHTML fixture must place chapter 3 well below the start of its document'
+      );
+      await page.evaluate(() => {
+        window.__litoraScrollHistory = [];
+        const container = document.querySelector('.epub-container');
+        window.__litoraScrollObserver = () => window.__litoraScrollHistory.push(container.scrollTop);
+        container.addEventListener('scroll', window.__litoraScrollObserver, { passive:true });
+        window.__litoraScrollHistory.push(container.scrollTop);
+        window.__litoraTocActiveHistory = [];
+        const panel = document.querySelector('#side-panel');
+        window.__litoraTocActiveObserver = new MutationObserver(() => {
+          const active = [...document.querySelectorAll('.toc-item')]
+            .find(button => button.classList.contains('active'));
+          if (active) window.__litoraTocActiveHistory.push(Number(active.dataset.tocIndex));
+        });
+        window.__litoraTocActiveObserver.observe(panel, {
+          subtree: true, attributes: true, attributeFilter: ['class']
+        });
+      });
+    }
+
+    await page.click(`.toc-item:nth-child(${jump.index + 1})`);
+    await waitForLargeTarget(jump.anchor, jump.label);
+    await page.waitForFunction(index =>
+      document.querySelector('.toc-item.active')?.dataset.tocIndex === String(index),
+      jump.index
+    );
+
+    if (jump.label === 'Глава 4') {
+      await page.waitForTimeout(100);
+      const observed = await page.evaluate(() => {
+        const container = document.querySelector('.epub-container');
+        container?.removeEventListener('scroll', window.__litoraScrollObserver);
+        window.__litoraTocActiveObserver?.disconnect();
+        return {
+          scrollHistory: window.__litoraScrollHistory,
+          activeHistory: window.__litoraTocActiveHistory
+        };
+      });
+      assert.ok(
+        observed.activeHistory.every(index => index === previousActiveIndex || index === jump.index),
+        `TOC briefly highlighted an unrelated chapter while navigating to chapter 4: ${observed.activeHistory.join(', ')}`
+      );
+      assert.ok(
+        !observed.scrollHistory.some(top => Math.abs(top - sectionStartTop) < 12),
+        `Text jumped to the start of the shared XHTML before chapter 4: ${observed.scrollHistory.join(', ')} (section start ${sectionStartTop})`
+      );
+    }
   }
   await search('Уникальная цитата для закладки 407');
   await footer('Совпадение 1 из 1');
