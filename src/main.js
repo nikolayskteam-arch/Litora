@@ -1327,6 +1327,18 @@ function getEpubSectionView(manager, section) {
   return found?.iframe && found.displayed !== false ? found : null;
 }
 
+function isEpubSectionViewAttached(view) {
+  const iframe = view?.iframe;
+  const doc = view?.contents?.document || iframe?.contentDocument;
+  return Boolean(
+    iframe &&
+    iframe.isConnected !== false &&
+    view.displayed !== false &&
+    doc?.documentElement &&
+    doc?.body
+  );
+}
+
 async function waitForEpubSectionView(manager, section, isCurrent, timeout = 12000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -1337,7 +1349,7 @@ async function waitForEpubSectionView(manager, section, isCurrent, timeout = 120
     // A cached epub.js view can exist before its iframe has been attached or
     // its body has finished loading. Do not treat that intermediate state as
     // a successful first-click navigation.
-    if (iframe && iframe.isConnected !== false && doc?.documentElement && doc?.body && view.displayed !== false) {
+    if (isEpubSectionViewAttached(view)) {
       return view;
     }
     await delay(35);
@@ -1355,7 +1367,7 @@ function findEpubAnchor(doc, fragment) {
 
 async function waitForEpubAnchorLayout(view, anchor, isCurrent, timeout = 2600) {
   const doc = view?.contents?.document || view?.iframe?.contentDocument;
-  if (!doc || !anchor) return false;
+  if (!doc || !anchor || !view?.iframe) return false;
 
   // Fonts and images above the target can change the iframe's geometry after
   // the initial render. Wait briefly for both before calculating the scroll.
@@ -1369,7 +1381,7 @@ async function waitForEpubAnchorLayout(view, anchor, isCurrent, timeout = 2600) 
   let previous = '';
   let stableFrames = 0;
   while (Date.now() < deadline) {
-    if (!isCurrent()) return false;
+    if (!isCurrent() || !view?.iframe || view.iframe.isConnected === false || anchor.isConnected === false) return false;
     const rect = anchor.getBoundingClientRect();
     const height = doc.documentElement?.scrollHeight || doc.body?.scrollHeight || 0;
     const signature = [
@@ -1467,21 +1479,28 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   // view to its beginning before applying a fragment. Reusing that path is
   // the visible "chapter start -> requested anchor" jump. If the view exists,
   // keep it in place and scroll directly to the target anchor.
-  let view = existingView;
-  if (!view) {
-    // For a not-yet-rendered section, pass the full fragment to epub.js. Its
-    // manager applies the target offset before showing the newly loaded view.
-    const target = fragment ? `${section.href}#${fragment}` : section.href;
-    await displayEpub(rendition, target);
-    if (!isCurrent()) return false;
-    await waitForEpubManagerQueue(manager, isCurrent);
-    if (!isCurrent()) return false;
-  }
+  const target = fragment ? `${section.href}#${fragment}` : section.href;
+  const ensureTargetView = async () => {
+    let candidate = getEpubSectionView(manager, section);
+    if (!candidate) {
+      // For a not-yet-rendered section, pass the full fragment to epub.js. Its
+      // manager applies the target offset before showing the newly loaded view.
+      await displayEpub(rendition, target);
+      if (!isCurrent()) return null;
+      await waitForEpubManagerQueue(manager, isCurrent);
+      if (!isCurrent()) return null;
+    }
+    return waitForEpubSectionView(manager, section, isCurrent);
+  };
 
-  view = await waitForEpubSectionView(manager, section, isCurrent);
+  let view = await ensureTargetView();
   if (!view || !isCurrent()) return false;
   await waitForEpubLayout();
   if (!isCurrent()) return false;
+  if (!isEpubSectionViewAttached(view)) {
+    view = await ensureTargetView();
+    if (!view || !isCurrent()) return false;
+  }
 
   if (!fragment) {
     // A plain spine link targets the beginning of the section. Align an
@@ -1490,6 +1509,10 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
     const container = manager.container;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       if (!isCurrent()) return false;
+      if (!isEpubSectionViewAttached(view)) {
+        view = await ensureTargetView();
+        if (!view || !isCurrent()) return false;
+      }
       const containerRect = container.getBoundingClientRect();
       const iframeRect = view.iframe.getBoundingClientRect();
       const top = computeEpubContinuousTargetTop({
@@ -1506,6 +1529,10 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
       }
       await waitForEpubLayout();
       if (!isCurrent()) return false;
+      if (!isEpubSectionViewAttached(view)) {
+        view = await ensureTargetView();
+        if (!view || !isCurrent()) return false;
+      }
       const finalContainerRect = container.getBoundingClientRect();
       const finalIframeRect = view.iframe.getBoundingClientRect();
       const alignedTop = finalIframeRect.top - finalContainerRect.top;
@@ -1517,24 +1544,46 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
     throw new Error(`Не удалось установить позицию главы ${section.href}`);
   }
 
-  const doc = view.contents?.document || view.iframe?.contentDocument;
-  const anchorDeadline = Date.now() + 5000;
-  let anchor = findEpubAnchor(doc, fragment);
-  while (!anchor && Date.now() < anchorDeadline && isCurrent()) {
-    await delay(40);
+  let anchor = null;
+  const acquireTargetAnchor = async () => {
+    if (!isEpubSectionViewAttached(view)) {
+      view = await ensureTargetView();
+      if (!view || !isCurrent()) return false;
+    }
+    const doc = view.contents?.document || view.iframe?.contentDocument;
     anchor = findEpubAnchor(doc, fragment);
-  }
-  if (!anchor) throw new Error(`В главе ${section.href} не найден якорь #${fragment}`);
+    if (!anchor) {
+      const anchorDeadline = Date.now() + 5000;
+      while (!anchor && Date.now() < anchorDeadline && isCurrent() && isEpubSectionViewAttached(view)) {
+        await delay(40);
+        anchor = findEpubAnchor(view.contents?.document || view.iframe?.contentDocument, fragment);
+      }
+    }
+    if (!anchor) throw new Error(`В главе ${section.href} не найден якорь #${fragment}`);
+    const stable = await waitForEpubAnchorLayout(view, anchor, isCurrent);
+    if (!isCurrent()) return false;
+    if (!stable || !isEpubSectionViewAttached(view) || anchor.isConnected === false) {
+      view = await ensureTargetView();
+      if (!view || !isCurrent()) return false;
+      anchor = findEpubAnchor(view.contents?.document || view.iframe?.contentDocument, fragment);
+      if (!anchor) throw new Error(`В главе ${section.href} не найден якорь #${fragment}`);
+      await waitForEpubAnchorLayout(view, anchor, isCurrent);
+    }
+    return isCurrent();
+  };
 
-  await waitForEpubAnchorLayout(view, anchor, isCurrent);
-  if (!isCurrent()) return false;
-
+  if (!await acquireTargetAnchor()) return false;
   const container = manager.container;
-  const getTargetTop = () => view.iframe.getBoundingClientRect().top
-    + anchor.getBoundingClientRect().top
-    - container.getBoundingClientRect().top;
+  const getTargetTop = () => {
+    if (!isEpubSectionViewAttached(view) || !anchor || anchor.isConnected === false) return null;
+    const iframe = view.iframe;
+    const containerRect = container?.getBoundingClientRect();
+    if (!containerRect) return null;
+    return iframe.getBoundingClientRect().top + anchor.getBoundingClientRect().top - containerRect.top;
+  };
   const isAnchorPositioned = () => {
     const targetTop = getTargetTop();
+    if (!Number.isFinite(targetTop)) return false;
     if (targetTop >= -8 && targetTop <= 48) return true;
     const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
     const atEnd = Math.abs(container.scrollTop - maxTop) <= 2;
@@ -1545,13 +1594,20 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   // method would jump to the beginning of the XHTML before moving to the id.
   for (let attempt = 0; attempt < 6; attempt += 1) {
     if (!isCurrent()) return false;
+    if (!isEpubSectionViewAttached(view) || anchor?.isConnected === false) {
+      if (!await acquireTargetAnchor()) return false;
+    }
     if (isAnchorPositioned()) {
       console.info('Litora: EPUB target positioned', { section: section.href, fragment, attempt });
       return true;
     }
     await scrollEpubAnchor(manager, view, anchor, isCurrent);
+    if (!isCurrent()) return false;
     await waitForEpubLayout();
     if (!isCurrent()) return false;
+    if (!isEpubSectionViewAttached(view) || anchor?.isConnected === false) {
+      if (!await acquireTargetAnchor()) return false;
+    }
     if (isAnchorPositioned()) return true;
     await delay(50 * (attempt + 1));
   }
@@ -1560,15 +1616,18 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
 }
 
 async function scrollEpubAnchor(manager, view, anchor, isCurrent = () => true) {
-  const container = manager.container;
+  const container = manager?.container;
+  const iframe = view?.iframe;
+  if (!container || !iframe || iframe.isConnected === false || !anchor?.getBoundingClientRect) return false;
   const top = computeEpubContinuousTargetTop({
     scrollTop: container.scrollTop,
     containerTop: container.getBoundingClientRect().top,
-    iframeTop: view.iframe.getBoundingClientRect().top,
+    iframeTop: iframe.getBoundingClientRect().top,
     targetTop: anchor.getBoundingClientRect().top
   });
+  if (!Number.isFinite(top)) return false;
   await scrollEpubManagerTo(manager, top, isCurrent);
-  return container.scrollTop;
+  return isCurrent() ? container.scrollTop : false;
 }
 
 async function openTocItem(index) {
