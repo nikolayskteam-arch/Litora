@@ -4,7 +4,7 @@ import { getEpubProgress } from '../src/epub-progress.js';
 
 test('uses spine index and displayed page while the CFI map is still being built', () => {
   const book = { spine: { length: 10 }, locations: { length: () => 0 } };
-  assert.equal(getEpubProgress({ start: { index: 4, displayed: { page: 3, total: 10 } } }, book), 0.42);
+  assert.ok(Math.abs(getEpubProgress({ start: { index: 4, displayed: { page: 3, total: 10 } } }, book) - 0.42) < 1e-10);
 });
 
 test('uses the exact CFI percentage after epub.js has generated locations', () => {
