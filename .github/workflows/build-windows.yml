@@ -15,6 +15,9 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Unpack source and apply Litora 1.0.8 and 1.0.9 fixes
         shell: pwsh
         run: |
@@ -26,22 +29,15 @@ jobs:
             $encoded += '=' * ((4 - ($encoded.Length % 4)) % 4)
             Write-Host "Decoding Litora $version patch: $($encoded.Length) base64 characters."
             $compressed = [Convert]::FromBase64String($encoded)
-            $inputStream = [IO.MemoryStream]::new($compressed)
-            $gzip = [IO.Compression.GzipStream]::new($inputStream, [IO.Compression.CompressionMode]::Decompress)
             $patchPath = Join-Path $PWD "litora-$version.patch"
-            $outputStream = [IO.File]::Create($patchPath)
-            try { $gzip.CopyTo($outputStream) } finally { $outputStream.Dispose(); $gzip.Dispose(); $inputStream.Dispose() }
+            node -e "const fs=require('fs'),z=require('zlib');const s=fs.readFileSync(process.argv[1],'utf8').replace(/[^A-Za-z0-9+/=]/g,'');const b=Buffer.from(s,'base64');const p=z.gunzipSync(b);fs.writeFileSync(process.argv[2],p);console.log('Decoded patch bytes:',p.length);" "patches/litora-$version.patch.gz.b64" $patchPath
+            if ($LASTEXITCODE -ne 0) { throw "Failed to decompress Litora $version patch with Node zlib." }
             git apply --directory=source $patchPath
             if ($LASTEXITCODE -ne 0) { throw "Failed to apply Litora $version patch." }
           }
           $version = (Get-Content 'source/package.json' -Raw | ConvertFrom-Json).version
           if ($version -ne '1.0.9') { throw "Expected Litora 1.0.9, got $version" }
           if (!(Test-Path 'source/package-lock.json')) { throw 'package-lock.json is missing.' }
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: source/package-lock.json
       - name: Install dependencies
         working-directory: source
         run: npm ci
