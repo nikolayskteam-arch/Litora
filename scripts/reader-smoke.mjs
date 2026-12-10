@@ -284,8 +284,43 @@ try {
     { index:tocIndexForChapter(2), anchor:'chapter-2', label:'Глава 2' }
   ];
   for (const jump of chapterJumps) {
+    let previousActiveIndex = -1;
+    if (jump.label === 'Глава 4') {
+      // Chapter 3 and chapter 4 share one XHTML file. epub.js first reports
+      // the resource-level relocation; the TOC must not briefly select chapter 3.
+      previousActiveIndex = await page.locator('.toc-item.active')
+        .evaluate(element => Number(element.dataset.tocIndex)).catch(() => -1);
+      await page.evaluate(() => {
+        window.__litoraTocActiveHistory = [];
+        const panel = document.querySelector('#side-panel');
+        window.__litoraTocActiveObserver = new MutationObserver(() => {
+          const active = [...document.querySelectorAll('.toc-item')]
+            .find(button => button.classList.contains('active'));
+          if (active) window.__litoraTocActiveHistory.push(Number(active.dataset.tocIndex));
+        });
+        window.__litoraTocActiveObserver.observe(panel, {
+          subtree: true, attributes: true, attributeFilter: ['class']
+        });
+      });
+    }
+
     await page.click(`.toc-item:nth-child(${jump.index + 1})`);
     await waitForLargeTarget(jump.anchor, jump.label);
+    await page.waitForFunction(index =>
+      document.querySelector('.toc-item.active')?.dataset.tocIndex === String(index),
+      jump.index
+    );
+
+    if (jump.label === 'Глава 4') {
+      const activeHistory = await page.evaluate(() => {
+        window.__litoraTocActiveObserver?.disconnect();
+        return window.__litoraTocActiveHistory;
+      });
+      assert.ok(
+        activeHistory.every(index => index === previousActiveIndex || index === jump.index),
+        `TOC briefly highlighted an unrelated chapter while navigating to chapter 4: ${activeHistory.join(', ')}`
+      );
+    }
   }
   await search('Уникальная цитата для закладки 407');
   await footer('Совпадение 1 из 1');
