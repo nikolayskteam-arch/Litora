@@ -127,7 +127,7 @@ try {
   page.on('pageerror', err => { errors.push(err.message); console.error('Page error:', err.message); });
   page.on('console', msg => {
     if (msg.type() === 'error') console.error('Renderer:', msg.text().slice(0, 400));
-    else if (msg.text().startsWith('Litora: EPUB')) console.log('Renderer:', msg.text().slice(0, 400));
+    else if (msg.text().startsWith('Litora: EPUB') || msg.text().startsWith('Litora: TOC')) console.log('Renderer:', msg.text().slice(0, 500));
   });
   const external = [];
   page.on('request', request => { if (/^https?:/.test(request.url())) external.push(request.url()); });
