@@ -355,6 +355,15 @@ try {
   await page.click('[data-panel="bookmarks"]'); await page.click('.bookmark-body');
   await page.click('#open-settings'); await page.selectOption('#setting-mode','pages'); await page.click('#settings-save');
   await page.waitForFunction(() => document.querySelector('#reader iframe')?.contentDocument?.body);
+  const pageModeAutoStart = await page.locator('.epub-container').evaluate(element => element.scrollLeft);
+  await page.click('#auto-scroll-toggle');
+  await page.waitForFunction(before => {
+    const container = document.querySelector('.epub-container');
+    return container && container.scrollLeft > before + 1;
+  }, pageModeAutoStart, { timeout:5000 });
+  await page.click('#auto-scroll-toggle');
+  assert.equal(await page.locator('#auto-scroll-toggle').getAttribute('aria-pressed'), 'false');
+  console.log('PASS EPUB paginated auto-scroll');
   console.log('PASS EPUB 3, first-click TOC navigation stress, full-book search, pagination');
 
   await page.click('[data-panel="toc"]');
