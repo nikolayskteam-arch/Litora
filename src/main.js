@@ -2253,7 +2253,7 @@ function startAutoScroll() {
     if (Math.abs(nextPosition - position) < 0.1) stalledMilliseconds += elapsedMilliseconds;
     else stalledMilliseconds = 0;
     if (state.rendition && state.currentLocation?.atEnd) { stopAutoScroll(); return; }
-    if (state.rendition && stalledMilliseconds >= 1500) { stopAutoScroll(); return; }
+    if (state.rendition && stalledMilliseconds >= 5000) { stopAutoScroll(); return; }
     state.autoScrollFrame = requestAnimationFrame(step);
   };
   state.autoScrollFrame = requestAnimationFrame(step);
