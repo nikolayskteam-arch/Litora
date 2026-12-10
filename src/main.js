@@ -1449,6 +1449,12 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   const isContinuous = Boolean(manager?.container && (
     manager.isPaginated === false || flow === 'scrolled-continuous' || flow === 'scrolled-doc'
   ));
+  const existingView = getEpubSectionView(manager, section);
+  console.info('Litora: EPUB target routing', {
+    href: rawHref, resolved, section: section.href, fragment,
+    flow, isPaginated: manager?.isPaginated, isContinuous,
+    viewAlreadyRendered: Boolean(existingView)
+  });
 
   // Paginated EPUBs use epub.js native fragment navigation.
   if (!isContinuous) {
@@ -1461,7 +1467,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   // view to its beginning before applying a fragment. Reusing that path is
   // the visible "chapter start -> requested anchor" jump. If the view exists,
   // keep it in place and scroll directly to the target anchor.
-  let view = getEpubSectionView(manager, section);
+  let view = existingView;
   if (!view) {
     // For a not-yet-rendered section, pass the full fragment to epub.js. Its
     // manager applies the target offset before showing the newly loaded view.
@@ -1539,7 +1545,10 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   // method would jump to the beginning of the XHTML before moving to the id.
   for (let attempt = 0; attempt < 6; attempt += 1) {
     if (!isCurrent()) return false;
-    if (isAnchorPositioned()) return true;
+    if (isAnchorPositioned()) {
+      console.info('Litora: EPUB target positioned', { section: section.href, fragment, attempt });
+      return true;
+    }
     await scrollEpubAnchor(manager, view, anchor, isCurrent);
     await waitForEpubLayout();
     if (!isCurrent()) return false;
@@ -1565,6 +1574,10 @@ async function scrollEpubAnchor(manager, view, anchor, isCurrent = () => true) {
 async function openTocItem(index) {
   const item = state.currentToc?.[index];
   if (!item) return;
+  console.info('Litora: TOC click received', {
+    index, format: state.currentFormat, href: item.href,
+    renditionReady: Boolean(state.rendition)
+  });
   let tocNavigationId = null;
 
   try {
@@ -1596,6 +1609,7 @@ async function openTocItem(index) {
         state.pendingTocNavigation = { id: tocNavigationId, index };
       }
       const task = queue.enqueue(async isCurrent => {
+        console.info('Litora: TOC task started', { index, href: item.href });
         const rendition = state.rendition;
         const book = state.epub;
         const href = String(item.href || '').trim();
@@ -1605,6 +1619,7 @@ async function openTocItem(index) {
         if (!stillCurrent() || state.currentToc?.[index] !== item) return;
         state.currentTocIndex = index;
         document.querySelectorAll('.toc-item').forEach((button, i) => button.classList.toggle('active', i === index));
+        console.info('Litora: TOC task completed', { index, href: item.href });
       });
       await task;
       return;
