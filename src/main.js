@@ -2005,14 +2005,28 @@ async function searchBook() {
       if (state.epub) {
         const book = state.epub;
         $('footer-status').textContent = 'Поиск по главам…';
+        console.info('Litora: EPUB search started', {
+          query,
+          sections: book.spine.spineItems.length
+        });
         for (const section of book.spine.spineItems) {
           // A separate document avoids racing epub.js rendering and location indexing.
+          console.info('Litora: EPUB search loading section', {
+            href: section.href,
+            index: section.index
+          });
           const doc = await book.load(section.href);
           if (sequence !== state.searchSequence) return;
+          console.info('Litora: EPUB search loaded section', {
+            href: section.href,
+            hasBody: Boolean(doc?.body),
+            textLength: (doc?.body || doc?.documentElement)?.textContent?.length || 0
+          });
           for (const range of findTextRanges(doc.body || doc.documentElement, query)) {
             hits.push(section.cfiFromRange(range));
           }
         }
+        console.info('Litora: EPUB search indexed', { query, hits: hits.length });
       } else {
         for (const range of findTextRanges($('reader'), query)) hits.push(range);
       }
@@ -2023,7 +2037,16 @@ async function searchBook() {
     state.searchIndex = (state.searchIndex + 1) % hits.length;
     const hit = hits[state.searchIndex];
     if (typeof hit === 'string') {
+      console.info('Litora: EPUB search navigating to result', {
+        index: state.searchIndex,
+        total: hits.length,
+        cfi: hit
+      });
       const target = await displayEpubPosition(state.rendition, hit);
+      console.info('Litora: EPUB search navigation returned', {
+        hasRange: Boolean(target),
+        stillCurrent: sequence === state.searchSequence
+      });
       if (sequence !== state.searchSequence || target === undefined) return;
       const range = target || state.rendition.getRange(hit);
       const selection = range?.startContainer.ownerDocument.getSelection();
