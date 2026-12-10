@@ -701,19 +701,18 @@ async function openEpub(bytes, bookRecord, sequence) {
   };
   state.epub = book;
   await book.open(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), 'binary');
-  let timer;
-  let navigation;
-  try {
-    [, navigation] = await Promise.race([
-      Promise.all([book.opened, book.loaded.navigation]),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Не удалось подготовить ресурсы EPUB')), 45000); })
-    ]);
-  } finally { clearTimeout(timer); }
+  let navigationTimer;
+  const navigation = await Promise.race([
+    book.loaded.navigation,
+    new Promise((_, reject) => {
+      navigationTimer = setTimeout(() => reject(new Error('Не удалось загрузить навигацию EPUB')), 45000);
+    })
+  ]).finally(() => clearTimeout(navigationTimer));
   if (sequence !== state.openSequence) return;
 
-  // Publish navigation before cover loading or initial CFI restoration. Those
-  // operations can take noticeably longer on large EPUBs, but the TOC is
-  // already available and must not remain in the temporary "empty" state.
+  // Navigation and resource replacement are independent epub.js phases.
+  // Publish the NCX/NAV as soon as it is parsed; do not wait for book.opened,
+  // which resolves only after the archive's resources have been prepared.
   const builtToc = buildEpubToc(book, navigation);
   state.currentToc = builtToc.items;
   state.currentTocStatus = state.currentToc.length ? 'ready' : 'empty';
@@ -724,6 +723,17 @@ async function openEpub(bytes, bookRecord, sequence) {
     spineEntries: book.spine?.spineItems?.length || 0
   });
   renderSidePanel();
+
+  let openedTimer;
+  try {
+    await Promise.race([
+      book.opened,
+      new Promise((_, reject) => {
+        openedTimer = setTimeout(() => reject(new Error('Не удалось подготовить ресурсы EPUB')), 45000);
+      })
+    ]);
+  } finally { clearTimeout(openedTimer); }
+  if (sequence !== state.openSequence) return;
 
   const metadata = await book.loaded.metadata;
   if (sequence !== state.openSequence) return;
