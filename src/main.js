@@ -23,7 +23,7 @@ const state = {
   epub: null, rendition: null, pdf: null, pendingSelection: null, selectedColor: '#f3d77a',
   activePanel: 'toc', searchHits: [], searchIndex: -1, currentTocIndex: -1, currentTocStatus: 'idle', tocNavigationSequence: 0, pendingTocNavigation: null, saveTimer: null,
   readingTimer: null, lastTick: Date.now(), isPageMode: false, currentLocation: null,
-  pendingEpubSelection: null, openSequence: 0, searchSequence: 0, searchQuery: '', ready: false, initialized: false, generation: 0, objectUrls: [], pdfObserver: null, pdfPageStates: new Map(), epubNavigationQueue: createLatestTaskQueue()
+  pendingEpubSelection: null, openSequence: 0, searchSequence: 0, searchQuery: '', ready: false, initialized: false, generation: 0, objectUrls: [], pdfObserver: null, pdfPageStates: new Map(), epubNavigationQueue: createLatestTaskQueue(), epubRenditionReady: null, resolveEpubRenditionReady: null
 };
 const DEFAULTS = { theme: 'dark', fontFamily: 'Georgia', fontSize: 19, lineHeight: 1.8, textWidth: 820, readingMode: 'continuous' };
 const COLORS = ['#f3d77a','#a8d7b4','#a9c8f4','#e8b3c5','#c5b2ed'];
@@ -232,6 +232,9 @@ function resetReader() {
   for (const url of state.objectUrls || []) URL.revokeObjectURL(url);
   state.objectUrls = [];
   state.pendingEpubSelection = null;
+  state.resolveEpubRenditionReady?.(false);
+  state.resolveEpubRenditionReady = null;
+  state.epubRenditionReady = null;
   state.currentLocation = null;
   state.searchHits = [];
   state.searchIndex = -1;
@@ -688,6 +691,10 @@ async function displayEpubPositionNow(rendition, cfi, isCurrent = () => true) {
   throw new Error(`Не удалось восстановить позицию EPUB: ${section.href}`);
 }
 async function openEpub(bytes, bookRecord, sequence) {
+  let resolveRenditionReady;
+  const renditionReady = new Promise(resolve => { resolveRenditionReady = resolve; });
+  state.epubRenditionReady = renditionReady;
+  state.resolveEpubRenditionReady = resolveRenditionReady;
   const book = ePub();
   // epub.js leaves its navigation promise pending if a declared NAV/NCX is missing.
   const loadNavigation = book.loadNavigation.bind(book);
@@ -813,8 +820,17 @@ async function openEpub(bytes, bookRecord, sequence) {
     updateProgress(bookRecord.progress);
     persistState();
   });
+  // Enqueue the initial saved-position restore before releasing queued TOC
+  // clicks. A click made while the EPUB is opening can then supersede this
+  // restore in the latest-task queue instead of waiting for an unnecessary
+  // jump to the previous reading position.
+  const initialPosition = displayEpubPosition(rendition, bookRecord.cfi);
+  if (state.epubRenditionReady === renditionReady) {
+    state.resolveEpubRenditionReady = null;
+    resolveRenditionReady(true);
+  }
   try {
-    await displayEpubPosition(rendition, bookRecord.cfi);
+    await initialPosition;
   } catch (displayError) {
     if (sequence !== state.openSequence) return;
     if (!bookRecord.cfi) throw displayError;
@@ -1554,14 +1570,15 @@ async function openTocItem(index) {
     // epub.js has finished preparing archive resources and creating a rendition.
     // Preserve the click and run it as soon as the reader is ready.
     if (state.currentFormat === 'epub' && !state.rendition) {
-      const opening = state.epubOpening;
-      if (!opening) return;
+      const renditionReady = state.epubRenditionReady;
+      if (!renditionReady) return;
       tocNavigationId = ++state.tocNavigationSequence;
       state.pendingTocNavigation = { id: tocNavigationId, index };
-      try { await opening; } catch { return; }
+      const ready = await renditionReady;
       if (
+        !ready ||
         state.pendingTocNavigation?.id !== tocNavigationId ||
-        opening !== state.epubOpening ||
+        renditionReady !== state.epubRenditionReady ||
         state.currentToc?.[index] !== item ||
         !state.rendition ||
         !state.epub
