@@ -64,7 +64,7 @@ async function epub2Large() {
 
   for (let fileIndex = 1; fileIndex <= chapterCount; fileIndex += 1) {
     const targets = targetsByFile[fileIndex - 1]
-      .map((target, index) => `${index ? '<p>Текст между логическими главами в одном XHTML-файле.</p>'.repeat(14) : ''}<span id="${target.id}"><div class="title"><p class="target-title">${target.label}</p></div></span>`)
+      .map((target, index) => `${index ? '<p>Текст между логическими главами в одном XHTML-файле.</p>'.repeat(14) : ''}<div id="${target.id}" class="toc-target"><p class="target-title">${target.label}</p></div>`)
       .join('');
     const quote = fileIndex === chapterFileIndex(chapterCount)
       ? '<p>Уникальная цитата для закладки 407. Этот фрагмент должен открываться по сохранённой закладке.</p>'
@@ -72,7 +72,7 @@ async function epub2Large() {
     const preamble = targetsByFile[fileIndex - 1].length > 1
       ? '<p>Вступительный текст перед первой логической главой в этом XHTML-файле.</p>'.repeat(14)
       : '';
-    const body = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Раздел ${fileIndex}</title></head><body>${preamble}<span>${targets}</span>${'<p>Длинный текст для проверки непрерывной прокрутки и последовательного перехода между документами EPUB.</p>'.repeat(14)}${quote}</body></html>`;
+    const body = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Раздел ${fileIndex}</title></head><body>${preamble}<div class="toc-targets">${targets}</div>${'<p>Длинный текст для проверки непрерывной прокрутки и последовательного перехода между документами EPUB.</p>'.repeat(14)}${quote}</body></html>`;
     zip.file(`OPS/c${fileIndex}.xhtml`, body);
   }
   return packed(zip);
