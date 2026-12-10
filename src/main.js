@@ -137,7 +137,7 @@ function updateHeader() {
   const book = state.current;
   $('book-title').textContent = book ? (book.title || book.name) : 'Добро пожаловать в Litora';
   $('book-author').textContent = book ? (book.author || formatLabel(book.format)) : 'ТВОЯ ЛИЧНАЯ БИБЛИОТЕКА';
-  $('footer-format').textContent = book ? formatLabel(book.format) : 'LITORA 1.10.0';
+  $('footer-format').textContent = book ? formatLabel(book.format) : 'LITORA 1.10.1';
   $('book-search').disabled = !state.ready || !book || book.format === 'cbz';
   $('search-next').disabled = $('book-search').disabled;
   $('font-down').disabled = $('font-up').disabled = !book || ['pdf','cbz'].includes(book.format);
@@ -2262,8 +2262,11 @@ function startAutoScroll() {
 function handleReaderKey(event) {
   if (document.querySelector('dialog[open]')) return;
   const target = event.target;
-  const typing = target instanceof HTMLElement && (target.isContentEditable || ['INPUT','TEXTAREA','SELECT'].includes(target.tagName));
-  if (typing || target?.id === 'progress-track' || event.ctrlKey || event.metaKey || event.altKey || !state.ready || !state.current) return;
+  const typing = target instanceof HTMLElement && target.isContentEditable;
+  const nativeControl = target instanceof Element && target.closest(
+    'button,a,input,textarea,select,summary,[role="button"],[role="link"],[role="menuitem"],[role="slider"]'
+  );
+  if (typing || nativeControl || event.ctrlKey || event.metaKey || event.altKey || !state.ready || !state.current) return;
   if (event.key === 'Escape' && document.fullscreenElement) document.exitFullscreen();
   const horizontal = getReaderScrollAxis() === 'horizontal';
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
@@ -2318,7 +2321,7 @@ async function init() {
     state.books = data.books || [];
     state.settings = { ...DEFAULTS, ...(data.settings || {}) };
     await window.litora.rendererReady();
-    $('about-version').textContent = data.version || '1.10.0';
+    $('about-version').textContent = data.version || '1.10.1';
     applySettings();
     renderLibrary();
     updateHeader();
