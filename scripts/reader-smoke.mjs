@@ -259,12 +259,25 @@ try {
   await page.evaluate(() => {
     window.__litoraOpenTimeline = [];
     window.__litoraOpenStarted = false;
+    window.__litoraEarlyClickQueued = false;
     const record = () => {
       if (!window.__litoraOpenStarted) return;
-      if (document.querySelectorAll('#side-panel .toc-item').length && !window.__litoraOpenTimeline.includes('toc')) {
+      const hasToc = document.querySelectorAll('#side-panel .toc-item').length > 0;
+      const hasRendition = Boolean(document.querySelector('#reader .epub-container'));
+      if (hasToc && !window.__litoraOpenTimeline.includes('toc')) {
         window.__litoraOpenTimeline.push('toc');
       }
-      if (document.querySelector('#reader .epub-container') && !window.__litoraOpenTimeline.includes('rendition')) {
+      // Click chapter 4 as soon as the TOC appears, before epub.js has created
+      // the rendition. Litora must retain this click and execute it after open.
+      if (hasToc && !hasRendition && !window.__litoraEarlyClickQueued) {
+        const chapter4 = document.querySelectorAll('#side-panel .toc-item')[4];
+        if (chapter4) {
+          window.__litoraEarlyClickQueued = true;
+          window.__litoraOpenTimeline.push('early-click');
+          chapter4.click();
+        }
+      }
+      if (hasRendition && !window.__litoraOpenTimeline.includes('rendition')) {
         window.__litoraOpenTimeline.push('rendition');
       }
     };
@@ -279,12 +292,15 @@ try {
   });
   await page.click('[data-book-id="testbook-epub2large"]');
   await page.waitForFunction(() => document.getElementById('toast').textContent === 'Открыта книга: Тест EPUB 2 — 407 разделов');
+  await waitForLargeTarget('chapter-4', 'Глава 4');
+  await page.waitForFunction(() => document.querySelector('.toc-item.active')?.dataset.tocIndex === '4');
   const openTimeline = await page.evaluate(() => {
     window.__litoraOpenObserver?.disconnect();
     return window.__litoraOpenTimeline;
   });
   assert.ok(openTimeline.indexOf('toc') >= 0 && openTimeline.indexOf('rendition') >= 0, `EPUB TOC and rendition should both appear during opening: ${openTimeline.join(' -> ')}`);
   assert.ok(openTimeline.indexOf('toc') < openTimeline.indexOf('rendition'), `EPUB TOC must be rendered before the reader waits for full resource preparation: ${openTimeline.join(' -> ')}`);
+  assert.ok(openTimeline.indexOf('early-click') > openTimeline.indexOf('toc') && openTimeline.indexOf('early-click') < openTimeline.indexOf('rendition'), `A TOC click made during opening must be queued before rendition creation: ${openTimeline.join(' -> ')}`);
   await page.click('[data-panel="toc"]');
   assert.equal(await page.locator('.toc-item').count(),419);
   const volumeSizes = [37,30,33,27,34,38,34,37,32,37,35,33];
