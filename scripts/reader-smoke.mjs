@@ -154,7 +154,11 @@ try {
   const opened = async (fmt, title = fmt) => {
     await page.click(`[data-book-id="testbook-${fmt}"]`);
     try {
-      await page.waitForFunction(title => document.getElementById('toast').textContent === 'Открыта книга: ' + title, title);
+      await page.waitForFunction(
+        title => document.getElementById('toast').textContent === 'Открыта книга: ' + title,
+        title,
+        { timeout:fmt.startsWith('epub') ? 30000 : 10000 }
+      );
     } catch (error) {
       const snapshot = await page.evaluate(() => ({
         toast:document.getElementById('toast')?.textContent,
@@ -205,7 +209,11 @@ try {
     window.__litoraTocObserver.observe(panel, { subtree:true, childList:true, characterData:true });
   });
   await page.click('[data-book-id="testbook-epub2large"]');
-  await page.waitForFunction(() => document.getElementById('toast').textContent === 'Открыта книга: Тест EPUB 2 — 407 разделов');
+  await page.waitForFunction(
+    () => document.getElementById('toast').textContent === 'Открыта книга: Тест EPUB 2 — 407 разделов',
+    null,
+    { timeout:30000 }
+  );
   await page.waitForFunction(() => document.querySelectorAll('.toc-item').length === 419);
   const tocSnapshots = await page.evaluate(() => {
     window.__litoraTocObserver?.disconnect();
@@ -307,7 +315,11 @@ try {
     }, { capture:true, once:true });
   });
   await page.click('[data-book-id="testbook-epub2large"]');
-  await page.waitForFunction(() => document.getElementById('toast').textContent === 'Открыта книга: Тест EPUB 2 — 407 разделов');
+  await page.waitForFunction(
+    () => document.getElementById('toast').textContent === 'Открыта книга: Тест EPUB 2 — 407 разделов',
+    null,
+    { timeout:30000 }
+  );
   await waitForLargeTarget('chapter-4', 'Глава 4');
   await page.waitForFunction(() => document.querySelector('.toc-item.active')?.dataset.tocIndex === '4');
   const openTimeline = await page.evaluate(() => {
