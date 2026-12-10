@@ -7,7 +7,10 @@ const DEFAULT_SETTINGS = Object.freeze({
   fontSize: 19,
   lineHeight: 1.8,
   textWidth: 820,
-  readingMode: 'continuous'
+  readingMode: 'continuous',
+  scrollSpeed: 1,
+  smoothScrolling: true,
+  autoScrollSpeed: 60
 });
 const SUPPORTED_FORMATS = new Set(['epub','fb2','txt','pdf','cbz','docx','rtf','md','markdown','html','htm']);
 
@@ -23,14 +26,17 @@ function cleanSettings(input = {}) {
     fontSize: finiteNumber(value.fontSize, DEFAULT_SETTINGS.fontSize, 14, 34),
     lineHeight: finiteNumber(value.lineHeight, DEFAULT_SETTINGS.lineHeight, 1.2, 2.4),
     textWidth: finiteNumber(value.textWidth, DEFAULT_SETTINGS.textWidth, 520, 1200),
-    readingMode: value.readingMode === 'pages' ? 'pages' : 'continuous'
+    readingMode: value.readingMode === 'pages' ? 'pages' : 'continuous',
+    scrollSpeed: [0.75, 1, 1.5, 2].includes(Number(value.scrollSpeed)) ? Number(value.scrollSpeed) : DEFAULT_SETTINGS.scrollSpeed,
+    smoothScrolling: typeof value.smoothScrolling === 'boolean' ? value.smoothScrolling : DEFAULT_SETTINGS.smoothScrolling,
+    autoScrollSpeed: finiteNumber(value.autoScrollSpeed, DEFAULT_SETTINGS.autoScrollSpeed, 20, 240)
   };
 }
 function cleanBookSettings(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const normalized = cleanSettings(input);
   const partial = {};
-  for (const key of ['theme','fontFamily','fontSize','lineHeight','textWidth','readingMode']) {
+  for (const key of ['theme','fontFamily','fontSize','lineHeight','textWidth','readingMode','scrollSpeed','smoothScrolling','autoScrollSpeed']) {
     if (Object.prototype.hasOwnProperty.call(input, key)) partial[key] = normalized[key];
   }
   return Object.keys(partial).length ? partial : null;

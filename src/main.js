@@ -2276,7 +2276,7 @@ function handleReaderKey(event) {
     });
   }
 }
-window.addEventListener('keydown',handleReaderKey);window.addEventListener('keydown',handleReaderKey);
+window.addEventListener('keydown',handleReaderKey);
 window.litora.onMenuAction(handleMenuAction);
 
 async function init() {

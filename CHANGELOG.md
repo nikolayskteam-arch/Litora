@@ -4,6 +4,7 @@
 - Made the existing progress bar seekable by click, drag and keyboard, without adding any second counter.
 - Kept the footer layout unchanged: one progress percentage, one progress bar and one reading-time display.
 - Added unit and Chromium regression coverage for early EPUB progress, settings, keyboard controls and automatic scrolling.
+- Persisted and validated wheel speed, smooth-scrolling and auto-scroll preferences globally and per book; corrected the near-start progress-seek smoke assertion.
 
 ## 1.0.9 — EPUB 2 navigation and bookmark reliability
 - Unified chapter, bookmark, saved-position and search navigation through one latest-request queue so overlapping jumps cannot race each other.

@@ -209,7 +209,11 @@ try {
     return maximum > 0 && viewport.scrollTop / maximum > .98;
   });
   await page.locator('#progress-track').click({ position:{ x:1, y:seekBox.height / 2 } });
-  await page.waitForFunction(() => document.querySelector('#reader-viewport').scrollTop < 2);
+  await page.waitForFunction(() => {
+    const viewport = document.querySelector('#reader-viewport');
+    const maximum = viewport.scrollHeight - viewport.clientHeight;
+    return maximum <= 0 || viewport.scrollTop / maximum < .02;
+  });
   const autoStart = await page.locator('#reader-viewport').evaluate(element => element.scrollTop);
   await page.click('#auto-scroll-toggle');
   await page.waitForFunction(before => document.querySelector('#reader-viewport').scrollTop > before + 1, autoStart);
