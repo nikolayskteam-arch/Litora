@@ -308,6 +308,7 @@ try {
   await page.waitForFunction(() => document.querySelector('#reader iframe')?.contentDocument?.body);
   console.log('PASS EPUB 3, first-click TOC navigation stress, full-book search, pagination');
 
+  await page.click('[data-panel="toc"]');
   const volumeSizes = [37,30,33,27,34,38,34,37,32,37,35,33];
   const tocIndexForVolume = volume => volumeSizes.slice(0, volume - 1).reduce((sum, size) => sum + size + 1, 0);
   const tocIndexForChapter = chapter => {
