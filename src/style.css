@@ -133,8 +133,12 @@ button:disabled,input:disabled{opacity:.42;cursor:not-allowed}
 .footer-left{display:flex;align-items:center;gap:12px;min-width:0}
 .footer-format{color:var(--gold);font-weight:750;letter-spacing:.1em}
 .progress-group{display:flex;align-items:center;gap:10px;width:min(360px,45%)}
-.progress-track{height:3px;background:var(--line);border-radius:5px;flex:1;overflow:hidden}
-.progress-value{height:100%;width:0;background:var(--gold);transition:width .2s}
+.progress-track{height:12px;position:relative;display:flex;align-items:center;background:transparent;border-radius:5px;flex:1;overflow:hidden;cursor:pointer;touch-action:none}
+.progress-track::before{content:"";position:absolute;inset:4.5px 0;background:var(--line);border-radius:5px}
+.progress-track:focus-visible{outline:1px solid var(--gold);outline-offset:3px}
+.progress-track.disabled{cursor:default;opacity:.7}
+.progress-value{position:relative;z-index:1;height:3px;width:0;background:var(--gold);border-radius:5px;transition:width .2s}
+.progress-track.seeking .progress-value{width:var(--seek-preview)!important;transition:none}
 .modal{width:min(560px,calc(100vw - 32px));border:1px solid var(--line);border-radius:15px;background:var(--sidebar);color:var(--text);padding:0;box-shadow:var(--shadow)}
 .modal::backdrop{background:#06090fbd;backdrop-filter:blur(4px)}
 .modal form{padding:22px}

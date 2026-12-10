@@ -8,7 +8,8 @@ Litora is a local-first desktop ebook library and reader for Windows. The applic
 
 - Local ebook library and file management.
 - EPUB reading with table of contents, search, bookmarks, quotations and reading-position restoration.
-- Immediate approximate EPUB progress that becomes CFI-accurate after background indexing; configurable wheel speed, smooth keyboard navigation and automatic scrolling.
+- Immediate approximate EPUB progress that becomes CFI-accurate after background indexing; the existing progress bar also supports click-and-drag seeking.
+- Configurable wheel speed, smooth keyboard navigation and automatic scrolling.
 - Support for PDF, FB2, TXT, DOCX, RTF, Markdown, HTML and CBZ.
 - Library backup and restore.
 - Portable Windows x64 build.

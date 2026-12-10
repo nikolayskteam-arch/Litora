@@ -25,7 +25,8 @@ const state = {
   activePanel: 'toc', searchHits: [], searchIndex: -1, currentTocIndex: -1, currentTocStatus: 'idle', tocNavigationSequence: 0, pendingTocNavigation: null, saveTimer: null,
   readingTimer: null, lastTick: Date.now(), isPageMode: false, currentLocation: null,
   pendingEpubSelection: null, openSequence: 0, searchSequence: 0, searchQuery: '', ready: false, initialized: false, generation: 0, objectUrls: [], pdfObserver: null, pdfPageStates: new Map(), epubNavigationQueue: createLatestTaskQueue(), epubRenditionReady: null, resolveEpubRenditionReady: null,
-  autoScrollFrame: null, autoScrollActive: false, autoScrollLastTime: 0
+  autoScrollFrame: null, autoScrollActive: false, autoScrollLastTime: 0,
+  progressSeekPointer: null, progressSeekValue: 0
 };
 const DEFAULTS = { theme: 'dark', fontFamily: 'Georgia', fontSize: 19, lineHeight: 1.8, textWidth: 820, readingMode: 'continuous', scrollSpeed: 1, smoothScrolling: true, autoScrollSpeed: 60 };
 const COLORS = ['#f3d77a','#a8d7b4','#a9c8f4','#e8b3c5','#c5b2ed'];
@@ -156,11 +157,22 @@ function updateProgress(progress = null) {
     $('progress-value').style.width = '0%';
     $('progress-time').textContent = '—';
     $('footer-status').textContent = 'Готова к чтению';
+    $('progress-track').setAttribute('aria-valuenow', '0');
+    $('progress-track').setAttribute('aria-valuetext', '0%');
+    $('progress-track').setAttribute('aria-disabled', 'true');
+    $('progress-track').tabIndex = -1;
+    $('progress-track').classList.add('disabled');
     return;
   }
   const pct = Math.max(0, Math.min(100, Math.round((progress ?? state.current.progress ?? 0)*100)));
   $('progress-label').textContent = `${pct}%`;
   $('progress-value').style.width = `${pct}%`;
+  $('progress-track').setAttribute('aria-valuenow', String(pct));
+  $('progress-track').setAttribute('aria-valuetext', `${pct}%`);
+  const seekDisabled = !state.ready || !state.current;
+  $('progress-track').setAttribute('aria-disabled', String(seekDisabled));
+  $('progress-track').tabIndex = seekDisabled ? -1 : 0;
+  $('progress-track').classList.toggle('disabled', seekDisabled);
   $('progress-time').textContent = formatDuration(state.current.readingSeconds);
   $('footer-status').textContent = `${(state.current.bookmarks || []).length} закладок`;
 }
@@ -2003,6 +2015,31 @@ document.querySelectorAll('.color-pick').forEach(btn=>btn.addEventListener('clic
 $('open-settings').addEventListener('click',openSettings);
 $('settings-save').addEventListener('click',event=>{event.preventDefault();saveSettingsFromDialog();});
 $('auto-scroll-toggle').addEventListener('click',()=>state.autoScrollActive ? stopAutoScroll() : startAutoScroll());
+$('progress-track').addEventListener('pointerdown', event => {
+  if (!state.ready || !state.current || event.button !== 0) return;
+  if (state.autoScrollActive) stopAutoScroll();
+  event.preventDefault();
+  state.progressSeekPointer = event.pointerId;
+  updateProgressSeekPreview(event);
+  try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
+});
+$('progress-track').addEventListener('pointermove', event => {
+  if (state.progressSeekPointer === event.pointerId) updateProgressSeekPreview(event);
+});
+$('progress-track').addEventListener('pointerup', event => finishProgressSeek(event));
+$('progress-track').addEventListener('pointercancel', event => finishProgressSeek(event, false));
+$('progress-track').addEventListener('keydown', event => {
+  if (!state.ready || !state.current) return;
+  const current = Number(state.current.progress) || 0;
+  const steps = { ArrowRight:.01, ArrowUp:.01, ArrowLeft:-.01, ArrowDown:-.01, PageDown:.1, PageUp:-.1 };
+  if (Object.hasOwn(steps, event.key)) {
+    event.preventDefault();
+    void seekReaderToProgress(current + steps[event.key]);
+  } else if (event.key === 'Home' || event.key === 'End') {
+    event.preventDefault();
+    void seekReaderToProgress(event.key === 'Home' ? 0 : 1);
+  }
+});
 ['setting-size','setting-line','setting-width','setting-auto-scroll-speed'].forEach(id=>$(id).addEventListener('input',updateRangeLabels));
 $('font-down').addEventListener('click',()=>changeFont(-1));
 $('font-up').addEventListener('click',()=>changeFont(1));
@@ -2034,6 +2071,64 @@ $('reader').addEventListener('click', event => {
   const target = id && $('reader').querySelector('#' + CSS.escape(id));
   target?.scrollIntoView?.({ block:'start', inline:'start' });
 });
+async function seekReaderToProgress(progress) {
+  if (!state.ready || !state.current) return;
+  stopAutoScroll();
+  const value = Math.max(0, Math.min(1, Number(progress) || 0));
+  const behavior = currentSettings().smoothScrolling ? 'smooth' : 'instant';
+  if (state.rendition && state.epub) {
+    const locations = state.epub.locations;
+    const cfi = locations?.total > 0 && typeof locations.cfiFromPercentage === 'function' ? locations.cfiFromPercentage(value) : null;
+    if (cfi) await state.rendition.display(cfi);
+    else if (value <= 0) await state.rendition.display();
+    else if (value >= 1) await navigateReaderToEdge(1);
+    else {
+      const count = Number(state.epub.spine?.length) || 0;
+      const index = Math.min(Math.max(0, count - 1), Math.floor(value * count));
+      const section = state.epub.spine?.get?.(index);
+      if (section?.href) {
+        await state.rendition.display(section.href);
+        const withinSection = value * count - index;
+        if (state.rendition.manager?.isPaginated && withinSection > 0) {
+          const location = await state.rendition.currentLocation?.();
+          const totalPages = Math.max(1, Number(location?.start?.displayed?.total) || 1);
+          const targetPage = Math.min(totalPages - 1, Math.floor(withinSection * totalPages));
+          for (let page = 0; page < targetPage; page += 1) await state.rendition.next();
+        }
+      }
+    }
+  } else {
+    const target = getReaderScrollTarget();
+    const horizontal = getReaderScrollAxis() === 'horizontal';
+    const maximum = horizontal ? Math.max(0, target.scrollWidth - target.clientWidth) : Math.max(0, target.scrollHeight - target.clientHeight);
+    target.scrollTo({ left:horizontal ? maximum * value : target.scrollLeft, top:horizontal ? target.scrollTop : maximum * value, behavior });
+  }
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  saveProgress();
+}
+function progressFromPointer(event) {
+  const rect = $('progress-track').getBoundingClientRect();
+  return rect.width > 0 ? Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) : 0;
+}
+function updateProgressSeekPreview(event) {
+  const value = progressFromPointer(event);
+  state.progressSeekValue = value;
+  const track = $('progress-track');
+  track.style.setProperty('--seek-preview', `${value * 100}%`);
+  track.classList.add('seeking');
+}
+function finishProgressSeek(event, commit = true) {
+  if (state.progressSeekPointer !== event.pointerId) return;
+  updateProgressSeekPreview(event);
+  const value = state.progressSeekValue;
+  state.progressSeekPointer = null;
+  $('progress-track').classList.remove('seeking');
+  try { $('progress-track').releasePointerCapture(event.pointerId); } catch {}
+  if (commit) void seekReaderToProgress(value).catch(error => {
+    console.warn('Progress seek failed', error);
+    toast('Не удалось перейти к выбранному месту');
+  });
+}
 function getReaderScrollTarget() {
   return state.rendition?.manager?.container || (state.isPageMode ? $('reader') : $('reader-viewport'));
 }
@@ -2137,7 +2232,7 @@ function handleReaderKey(event) {
   if (document.querySelector('dialog[open]')) return;
   const target = event.target;
   const typing = target instanceof HTMLElement && (target.isContentEditable || ['INPUT','TEXTAREA','SELECT'].includes(target.tagName));
-  if (typing || event.ctrlKey || event.metaKey || event.altKey || !state.ready || !state.current) return;
+  if (typing || target?.id === 'progress-track' || event.ctrlKey || event.metaKey || event.altKey || !state.ready || !state.current) return;
   if (event.key === 'Escape' && document.fullscreenElement) document.exitFullscreen();
   const horizontal = getReaderScrollAxis() === 'horizontal';
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
