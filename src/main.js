@@ -1,6 +1,6 @@
 import { findTextRanges } from './search.js';
 import ePub from 'epubjs';
-import { resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, createLatestTaskQueue } from './epub-navigation.js';
+import { resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, createLatestTaskQueue, isEpubContinuousFlow, isEpubPaginatedFlow } from './epub-navigation.js';
 import { getEpubRenderOptions } from './epub-render-options.js';
 import { attachEpubWheelForwarding, detachEpubWheelForwarding } from './epub-scroll.js';
 import { getEpubProgress } from './epub-progress.js';
@@ -662,16 +662,16 @@ async function displayEpubPosition(rendition, cfi) {
 
 async function displayEpubPositionNow(rendition, cfi, isCurrent = () => true) {
   const book = rendition.book;
+  const manager = rendition.manager;
+  const flow = rendition.settings?.flow || manager?.settings?.flow;
   const section = cfi && book.spine.get(cfi);
-  if (!section || rendition.settings.flow === 'paginated') {
+  if (!section || !isEpubContinuousFlow(flow, manager?.isPaginated)) {
     await displayEpub(rendition, cfi || undefined);
     if (!isCurrent()) return undefined;
     await waitForEpubLayout();
     if (!isCurrent()) return undefined;
     return cfi ? rendition.getRange(cfi) : null;
   }
-
-  const manager = rendition.manager;
   // When the spine view is already present, do not call rendition.display():
   // epub.js 0.3.93 first scrolls an existing view to its section start and only
   // then applies the CFI offset. Scroll directly to the saved range instead.
@@ -1521,9 +1521,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
 
   const manager = rendition.manager;
   const flow = rendition.settings?.flow || manager?.settings?.flow || '';
-  const isContinuous = Boolean(manager?.container && (
-    manager.isPaginated === false || flow === 'scrolled-continuous' || flow === 'scrolled-doc'
-  ));
+  const isContinuous = Boolean(manager?.container && isEpubContinuousFlow(flow, manager?.isPaginated));
   const existingView = getEpubSectionView(manager, section);
   console.info('Litora: EPUB target routing', {
     href: rawHref, resolved, section: section.href, fragment,
@@ -2140,7 +2138,8 @@ function getReaderScrollTarget() {
 function getReaderScrollAxis() {
   const manager = state.rendition?.manager;
   const flow = state.rendition?.settings?.flow || manager?.settings?.flow;
-  if (flow === 'paginated' || (manager?.isPaginated && manager.settings?.axis === 'horizontal')) return 'horizontal';
+  if (isEpubPaginatedFlow(flow, manager?.isPaginated) &&
+      (flow === 'paginated' || manager?.settings?.axis === 'horizontal')) return 'horizontal';
   return state.isPageMode && !state.rendition ? 'horizontal' : 'vertical';
 }
 function scrollReaderBy(left, top) {
