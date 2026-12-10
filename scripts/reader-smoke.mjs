@@ -125,7 +125,10 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', err => { errors.push(err.message); console.error('Page error:', err.message); });
-  page.on('console', msg => { if (msg.type() === 'error') console.error('Renderer:', msg.text().slice(0, 400)); });
+  page.on('console', msg => {
+    if (msg.type() === 'error') console.error('Renderer:', msg.text().slice(0, 400));
+    else if (msg.text().startsWith('Litora: EPUB')) console.log('Renderer:', msg.text().slice(0, 400));
+  });
   const external = [];
   page.on('request', request => { if (/^https?:/.test(request.url())) external.push(request.url()); });
   // Only the native file chooser/IPC boundary is substituted. Decoders,
@@ -150,7 +153,20 @@ try {
   await page.goto(process.env.LITORA_READER_HTML ? pathToFileURL(process.env.LITORA_READER_HTML).href : new URL('../dist/index.html', import.meta.url).href);
   const opened = async (fmt, title = fmt) => {
     await page.click(`[data-book-id="testbook-${fmt}"]`);
-    await page.waitForFunction(title => document.getElementById('toast').textContent === 'Открыта книга: ' + title, title);
+    try {
+      await page.waitForFunction(title => document.getElementById('toast').textContent === 'Открыта книга: ' + title, title);
+    } catch (error) {
+      const snapshot = await page.evaluate(() => ({
+        toast:document.getElementById('toast')?.textContent,
+        footer:document.getElementById('footer-status')?.textContent,
+        tocCount:document.querySelectorAll('.toc-item').length,
+        tocText:document.querySelector('#side-panel')?.innerText?.slice(0,300),
+        readerText:document.querySelector('#reader')?.innerText?.slice(0,300),
+        hasEpubContainer:Boolean(document.querySelector('#reader .epub-container'))
+      }));
+      console.error('OPEN DIAGNOSTIC', fmt, JSON.stringify(snapshot));
+      throw error;
+    }
   };
   const search = async text => { await page.locator('#book-search').fill(text); await page.locator('#book-search').press('Enter'); };
   const footer = async text => page.waitForFunction(text => document.querySelector('#footer-status').textContent === text, text);
