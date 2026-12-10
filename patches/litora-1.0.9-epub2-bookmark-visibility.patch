@@ -1,0 +1,24 @@
+diff --git a/scripts/reader-smoke.mjs b/scripts/reader-smoke.mjs
+--- a/scripts/reader-smoke.mjs
++++ b/scripts/reader-smoke.mjs
+@@ -230,8 +230,17 @@
+   await page.click('[data-panel="bookmarks"]');
+   assert.match(await page.locator('.bookmark-quote').first().innerText(),/Уникальная цитата для закладки 407/);
+   await page.click('.bookmark-body');
+   await page.waitForFunction(() => [...document.querySelectorAll('#reader iframe')].some(frame =>
+     frame.contentDocument?.getSelection()?.toString().includes('Уникальная цитата для закладки 407')));
+-  await page.click('[data-panel="toc"]');
+-  await waitForLargeChapter(407);
++  await page.waitForFunction(() => {
++    const host = document.querySelector('.epub-container')?.getBoundingClientRect();
++    return host && [...document.querySelectorAll('#reader iframe')].some(frame => {
++      const selection = frame.contentDocument?.getSelection();
++      if (!selection?.rangeCount || !selection.toString().includes('Уникальная цитата для закладки 407')) return false;
++      const rect = selection.getRangeAt(0).getBoundingClientRect();
++      const frameRect = frame.getBoundingClientRect();
++      const top = frameRect.top + rect.top;
++      const bottom = frameRect.top + rect.bottom;
++      return rect.height > 0 && bottom >= host.top && top < host.bottom;
++    });
++  }, { timeout: 15000 });
+   console.log('PASS EPUB 2, 407 spine sections / 419 NCX links, repeated first-click chapter jumps and CFI bookmark return');
