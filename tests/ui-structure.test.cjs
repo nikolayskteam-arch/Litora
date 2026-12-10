@@ -5,6 +5,7 @@ const path = require('node:path');
 
 const html = fs.readFileSync(path.join(__dirname, '../src/index.html'), 'utf8');
 const js = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+const css = fs.readFileSync(path.join(__dirname, '../src/style.css'), 'utf8');
 
 test('HTML element IDs are unique', () => {
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
@@ -40,4 +41,8 @@ test('reader keeps one progress counter and exposes the new scroll controls', ()
   assert.match(js, /getEpubProgress\(location, book\)/);
   assert.match(js, /function startAutoScroll\(\)/);
   assert.match(js, /event\.key === 'PageDown'/);
+});
+
+test('EPUB manager scroll container is not covered by global smooth scrolling', () => {
+  assert.doesNotMatch(css, /\.smooth-scroll[^{}]*\.epub-container/);
 });

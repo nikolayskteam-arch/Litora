@@ -25,7 +25,7 @@ const state = {
   activePanel: 'toc', searchHits: [], searchIndex: -1, currentTocIndex: -1, currentTocStatus: 'idle', tocNavigationSequence: 0, pendingTocNavigation: null, saveTimer: null,
   readingTimer: null, lastTick: Date.now(), isPageMode: false, currentLocation: null,
   pendingEpubSelection: null, openSequence: 0, searchSequence: 0, searchQuery: '', ready: false, initialized: false, generation: 0, objectUrls: [], pdfObserver: null, pdfPageStates: new Map(), epubNavigationQueue: createLatestTaskQueue(), epubRenditionReady: null, resolveEpubRenditionReady: null,
-  autoScrollFrame: null, autoScrollActive: false, autoScrollLastTime: 0,
+  autoScrollFrame: null, autoScrollActive: false, autoScrollGeneration: 0,
   progressSeekPointer: null, progressSeekValue: 0
 };
 const DEFAULTS = { theme: 'dark', fontFamily: 'Georgia', fontSize: 19, lineHeight: 1.8, textWidth: 820, readingMode: 'continuous', scrollSpeed: 1, smoothScrolling: true, autoScrollSpeed: 60 };
@@ -499,6 +499,7 @@ function scrollRangeToCenter(range) {
 async function jumpToBookmark(id) {
   const bm = state.current?.bookmarks?.find(x => x.id === id);
   if (!bm) return;
+  stopAutoScroll();
   if (bm.cfi && state.rendition) {
     try {
       const range = await displayEpubPosition(state.rendition, bm.cfi);
@@ -648,6 +649,7 @@ function displayEpub(rendition, target) {
     .finally(() => { clearTimeout(timer); rendition.off('displayerror', fail); });
 }
 async function displayEpubPosition(rendition, cfi) {
+  stopAutoScroll();
   const book = rendition?.book;
   const queue = state.epubNavigationQueue;
   if (!queue || !rendition || !book) throw new Error('Книга EPUB уже закрыта');
@@ -1717,6 +1719,7 @@ async function scrollEpubAnchor(manager, view, anchor, isCurrent = () => true) {
 async function openTocItem(index) {
   const item = state.currentToc?.[index];
   if (!item) return;
+  stopAutoScroll();
   console.info('Litora: TOC click received', {
     index, format: state.currentFormat, href: item.href,
     renditionReady: Boolean(state.rendition)
@@ -1804,7 +1807,8 @@ async function openTocItem(index) {
     document.querySelectorAll('.toc-item').forEach((button, i) => button.classList.toggle('active', i === index));
   } catch (err) {
     console.error('Litora: TOC navigation failed', { index, item, format: state.currentFormat }, err);
-    toast('Не удалось перейти к главе. Подробности записаны в журнал приложения.');
+    const detail = String(err?.message || err || 'неизвестная ошибка').replace(/\\s+/g, ' ').slice(0, 72);
+    toast(`Переход не выполнен: ${detail}`);
   } finally {
     if (tocNavigationId !== null && state.pendingTocNavigation?.id === tocNavigationId) {
       state.pendingTocNavigation = null;
@@ -1820,6 +1824,7 @@ function resetSearch() {
 async function searchBook() {
   const query = $('book-search').value.trim();
   if (!query || !state.current || !state.ready) return;
+  stopAutoScroll();
   const sequence = state.searchSequence;
   try {
     if (query !== state.searchQuery) {
@@ -2160,6 +2165,12 @@ function handleReaderWheel(event) {
   target.scrollBy({ left:left * speed, top:top * speed, behavior:'instant' });
 }
 $('reader-viewport').addEventListener('wheel', handleReaderWheel, { passive:false });
+$('reader-viewport').addEventListener('pointerdown', () => {
+  if (state.autoScrollActive) stopAutoScroll();
+}, { passive:true });
+$('reader-viewport').addEventListener('touchstart', () => {
+  if (state.autoScrollActive) stopAutoScroll();
+}, { passive:true });
 $('bookmark-modal').addEventListener('close',()=>{ if ($('bookmark-modal').returnValue !== 'save') { state.pendingSelection=null; state.pendingEpubSelection=null; } });
 async function moveReaderPage(direction) {
   if (state.rendition && state.isPageMode) await (direction > 0 ? state.rendition.next() : state.rendition.prev());
@@ -2200,29 +2211,47 @@ async function navigateReaderToEdge(edge) {
   saveProgress();
 }
 function stopAutoScroll() {
+  state.autoScrollGeneration += 1;
   if (state.autoScrollFrame !== null) cancelAnimationFrame(state.autoScrollFrame);
   state.autoScrollFrame = null;
   state.autoScrollActive = false;
-  state.autoScrollLastTime = 0;
   updateAutoScrollButton();
 }
 function startAutoScroll() {
   if (!state.ready || !state.current) return;
   stopAutoScroll();
+  const generation = state.autoScrollGeneration;
   state.autoScrollActive = true;
+  let previousTimestamp = 0;
+  let stalledMilliseconds = 0;
   const step = timestamp => {
+    if (generation !== state.autoScrollGeneration) return;
     if (!state.autoScrollActive || !state.ready || !state.current) { stopAutoScroll(); return; }
-    if (!state.autoScrollLastTime) state.autoScrollLastTime = timestamp;
-    const elapsed = Math.min(50, Math.max(0, timestamp - state.autoScrollLastTime)) / 1000;
-    state.autoScrollLastTime = timestamp;
+    const elapsedMilliseconds = previousTimestamp
+      ? Math.min(100, Math.max(0, timestamp - previousTimestamp))
+      : 0;
+    previousTimestamp = timestamp;
     const target = getReaderScrollTarget();
+    if (!target || target.isConnected === false) { stopAutoScroll(); return; }
     const horizontal = getReaderScrollAxis() === 'horizontal';
     const position = horizontal ? target.scrollLeft : target.scrollTop;
-    const maximum = horizontal ? Math.max(0, target.scrollWidth - target.clientWidth) : Math.max(0, target.scrollHeight - target.clientHeight);
-    if (!state.rendition && (maximum <= 0 || position >= maximum - 1)) { stopAutoScroll(); return; }
+    const maximum = horizontal
+      ? Math.max(0, target.scrollWidth - target.clientWidth)
+      : Math.max(0, target.scrollHeight - target.clientHeight);
     if (state.rendition && state.currentLocation?.atEnd) { stopAutoScroll(); return; }
-    const distance = Math.max(1, Number(currentSettings().autoScrollSpeed) || 60) * elapsed;
-    target.scrollBy(horizontal ? { left:distance, behavior:'instant' } : { top:distance, behavior:'instant' });
+    if (!state.rendition && (maximum <= 0 || position >= maximum - 1)) { stopAutoScroll(); return; }
+    const configuredSpeed = Number(currentSettings().autoScrollSpeed);
+    const speed = Number.isFinite(configuredSpeed) ? Math.min(240, Math.max(20, configuredSpeed)) : 60;
+    const distance = speed * elapsedMilliseconds / 1000;
+    if (distance > 0) {
+      if (horizontal) target.scrollLeft = position + distance;
+      else target.scrollTop = position + distance;
+    }
+    const nextPosition = horizontal ? target.scrollLeft : target.scrollTop;
+    if (Math.abs(nextPosition - position) < 0.1) stalledMilliseconds += elapsedMilliseconds;
+    else stalledMilliseconds = 0;
+    if (state.rendition && state.currentLocation?.atEnd) { stopAutoScroll(); return; }
+    if (state.rendition && stalledMilliseconds >= 1500) { stopAutoScroll(); return; }
     state.autoScrollFrame = requestAnimationFrame(step);
   };
   state.autoScrollFrame = requestAnimationFrame(step);

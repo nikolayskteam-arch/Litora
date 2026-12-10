@@ -38,7 +38,7 @@ Build the portable Windows executable:
 npm run dist:win
 ```
 
-The packaged executable is written to `release-1.10.0/`.
+The packaged executable is written to `release-1.10.1/`.
 
 ## Repository layout
 

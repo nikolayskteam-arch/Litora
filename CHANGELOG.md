@@ -1,3 +1,11 @@
+## 1.10.1 — reader controls and EPUB navigation fixes
+- Removed global smooth scrolling from epub.js's manager container. Chapter navigation and wheel input now remain immediate instead of being interrupted by overlapping CSS animations.
+- Forwarded wheel input from EPUB iframes with instant scrolling while preserving configured speed; pointer and touch interaction now pauses automatic scrolling.
+- Reworked automatic scrolling to advance the actual scroll position by elapsed time, guard stale animation frames, and stop at the end or when the scroll target stalls.
+- Stop automatic scrolling before TOC, bookmark, and search navigation so a chapter jump cannot be immediately scrolled away.
+- Improved chapter-navigation error feedback and extended Chromium coverage for EPUB auto-scroll followed by a TOC jump.
+- Bumped the portable Windows build to 1.10.1 so the fixed build is distinguishable from the original 1.10.0 artifact.
+
 ## 1.10.0 — EPUB progress and reader controls
 - Fixed EPUB progress staying at 0% while epub.js builds its CFI location map: the existing single progress indicator now uses a spine/page estimate immediately and switches to exact CFI progress when indexing completes.
 - Added configurable wheel speed, smooth keyboard transitions, adjustable automatic scrolling, and Home/End, PageUp/PageDown, Space and arrow-key navigation.

@@ -557,6 +557,19 @@ try {
       );
     }
   }
+  const autoStart = await page.locator('.epub-container').evaluate(element => element.scrollTop);
+  await page.click('#auto-scroll-toggle');
+  await page.waitForFunction(before => {
+    const container = document.querySelector('.epub-container');
+    return container && container.scrollTop > before + 1;
+  }, autoStart, { timeout:5000 });
+  await page.click(`.toc-item:nth-child(${tocIndexForChapter(374) + 1})`);
+  await waitForLargeTarget('chapter-374', 'Глава 374');
+  await page.waitForFunction(() =>
+    document.querySelector('#auto-scroll-toggle')?.getAttribute('aria-pressed') === 'false'
+  );
+  console.log('PASS EPUB auto-scroll advances and stops before TOC navigation');
+
   await search('Уникальная цитата для закладки 407');
   // The EPUB 2 stress fixture has 407 spine sections; full-book indexing is intentionally exhaustive.
   await footer('Совпадение 1 из 1', 60000);

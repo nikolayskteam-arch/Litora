@@ -10,6 +10,7 @@ export function attachEpubWheelForwarding(rendition, view, getSettings = () => (
   const doc = view?.contents?.document || view?.iframe?.contentDocument;
   if (!doc || typeof doc.addEventListener !== 'function') return false;
   if (attachedDocuments.has(doc)) return true;
+  const onUserInteraction = () => onUserScroll?.();
   const handler = event => {
     if (event.ctrlKey) return;
     const manager = rendition?.manager;
@@ -21,26 +22,30 @@ export function attachEpubWheelForwarding(rendition, view, getSettings = () => (
     const dx = (Number(event.deltaX) || 0) * unit;
     const dy = (Number(event.deltaY) || 0) * unit;
     if (dx === 0 && dy === 0) return;
-    onUserScroll?.();
+    onUserInteraction();
     const settings = getSettings?.() || {};
     const requestedSpeed = Number(settings.scrollSpeed);
     const speed = Number.isFinite(requestedSpeed) ? Math.max(.25, Math.min(3, requestedSpeed)) : 1;
     event.preventDefault?.();
     if (horizontal) {
       const delta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
-      container.scrollBy({ left:delta * speed, behavior:'auto' });
-    } else container.scrollBy({ left:dx * speed, top:dy * speed, behavior:'auto' });
+      container.scrollBy({ left:delta * speed, behavior:'instant' });
+    } else container.scrollBy({ left:dx * speed, top:dy * speed, behavior:'instant' });
   };
   doc.addEventListener('wheel', handler, { passive:false });
-  attachedDocuments.set(doc, handler);
+  doc.addEventListener('pointerdown', onUserInteraction, { passive:true });
+  doc.addEventListener('touchstart', onUserInteraction, { passive:true });
+  attachedDocuments.set(doc, { wheel:handler, interaction:onUserInteraction });
   return true;
 }
 
 export function detachEpubWheelForwarding(view) {
   const doc = view?.contents?.document || view?.iframe?.contentDocument;
-  const handler = doc && attachedDocuments.get(doc);
-  if (!handler) return false;
-  doc.removeEventListener('wheel', handler);
+  const attached = doc && attachedDocuments.get(doc);
+  if (!attached) return false;
+  doc.removeEventListener('wheel', attached.wheel);
+  doc.removeEventListener('pointerdown', attached.interaction);
+  doc.removeEventListener('touchstart', attached.interaction);
   attachedDocuments.delete(doc);
   return true;
 }
