@@ -1,0 +1,183 @@
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
+const path = require('node:path');
+const { fileURLToPath } = require('node:url');
+const { createStore, chooseRoot } = require('./library-store.cjs');
+const { SUPPORTED_FORMATS } = require('./storage-utils.cjs');
+
+let mainWindow, dataRoot, store;
+let rendererReady = false, closing = false, closeApproved = false;
+async function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 940,
+    minWidth: 1050,
+    minHeight: 680,
+    show: false,
+    backgroundColor: '#11151d',
+    title: 'Litora',
+    icon: path.join(__dirname, 'assets', 'litora.ico'),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true
+    }
+  });
+  rendererReady = false;
+  closing = false;
+  closeApproved = false;
+  mainWindow.on('close', event => {
+    if (!rendererReady || closeApproved || mainWindow.webContents.isCrashed()) return;
+    event.preventDefault();
+    if (!closing) {
+      closing = true;
+      mainWindow.webContents.send('menu-action', 'prepare-close');
+    }
+  });
+  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const target = new URL(url);
+      if (target.protocol === 'https:' || target.protocol === 'http:') {
+        void shell.openExternal(target.toString()).catch(err => console.error('External link failed', err));
+      }
+    } catch {}
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const devUrl = process.env.LITORA_DEV_SERVER_URL;
+    try {
+      if (devUrl && new URL(url).origin === new URL(devUrl).origin) return;
+    } catch {}
+    try {
+      const requestedPath = path.resolve(fileURLToPath(url));
+      const appEntry = path.resolve(__dirname, 'dist', 'index.html');
+      if (requestedPath === appEntry) return;
+    } catch {}
+    event.preventDefault();
+  });
+  if (process.env.LITORA_DEV_SERVER_URL) {
+    await mainWindow.loadURL(process.env.LITORA_DEV_SERVER_URL);
+    mainWindow.webContents.openDevTools({ mode: 'detach' });
+  } else {
+    await mainWindow.loadFile(path.join(__dirname, 'dist', 'index.html'));
+  }
+  mainWindow.on('closed', () => { mainWindow = null; });
+}
+function sendMenuAction(action) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('menu-action', action);
+}
+function installMenu() {
+  const template = [
+    {
+      label: 'Файл',
+      submenu: [
+        { label: 'Добавить книги…', accelerator: 'CmdOrCtrl+O', click: () => sendMenuAction('open-books') },
+        { type: 'separator' },
+        { label: 'Импорт резервной копии…', click: () => sendMenuAction('import-backup') },
+        { label: 'Экспорт резервной копии…', click: () => sendMenuAction('export-backup') },
+        { type: 'separator' },
+        { role: 'quit', label: 'Выход' }
+      ]
+    },
+    {
+      label: 'Чтение',
+      submenu: [
+        { label: 'Поиск в книге', accelerator: 'CmdOrCtrl+F', click: () => sendMenuAction('focus-search') },
+        { label: 'Создать закладку', accelerator: 'CmdOrCtrl+D', click: () => sendMenuAction('add-bookmark') },
+        { label: 'Настройки чтения', click: () => sendMenuAction('open-settings') },
+        { label: 'Полный экран', accelerator: 'F11', click: () => sendMenuAction('toggle-fullscreen') }
+      ]
+    },
+    {
+      label: 'Справка',
+      submenu: [
+        { label: 'О Litora', click: () => sendMenuAction('about') },
+        { label: 'Показать папку данных', click: () => shell.openPath(dataRoot) }
+      ]
+    }
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.focus();
+  });
+  app.whenReady().then(start).catch(err => {
+    dialog.showErrorBox('Litora — ошибка запуска', err?.message || String(err));
+    app.quit();
+  });
+}
+
+async function start() {
+  dataRoot = await chooseRoot(process.env.PORTABLE_EXECUTABLE_DIR, path.join(app.getPath('userData'), 'LitoraData'));
+  store = createStore(dataRoot);
+  await store.init();
+  function handle(channel, fn) {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!mainWindow || event.sender !== mainWindow.webContents ||
+          event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error('Недоступно в контексте книги');
+      return fn(...args);
+    });
+  }
+  handle('app:get-initial-data', async () => ({ ...(await store.snapshot()), dataRoot, version: app.getVersion() }));
+  handle('app:get-storage-location', () => dataRoot);
+  handle('app:renderer-ready', () => { rendererReady = true; });
+  handle('app:close-ready', async error => {
+    if (!closing) return;
+    if (error) {
+      const result = await dialog.showMessageBox(mainWindow, {
+        type: 'error', message: 'Не удалось сохранить библиотеку', detail: String(error),
+        buttons: ['Вернуться в Litora', 'Выйти без сохранения'], defaultId: 0, cancelId: 0
+      });
+      if (result.response !== 1) { closing = false; return; }
+    }
+    closeApproved = true;
+    mainWindow.close();
+  });
+  handle('books:pick', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Добавить книги в Litora', properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Электронные книги', extensions: [...SUPPORTED_FORMATS] }, { name: 'Все файлы', extensions: ['*'] }]
+    });
+    return result.canceled ? null : store.addFiles(result.filePaths);
+  });
+  handle('books:read', id => store.readBook(id));
+  handle('state:save', payload => store.save(payload));
+  handle('books:delete', id => store.remove(id));
+  handle('backup:export', async () => {
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Экспорт библиотеки Litora',
+      defaultPath: `Litora-Backup-${new Date().toISOString().slice(0,10)}.zip`,
+      filters: [{ name: 'Архив Litora', extensions: ['zip'] }]
+    });
+    return !result.canceled && result.filePath && store.exportZip(result.filePath);
+  });
+  handle('backup:import', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Импорт библиотеки Litora', properties: ['openFile'],
+      filters: [{ name: 'Архив Litora', extensions: ['zip'] }]
+    });
+    return !result.canceled && result.filePaths[0] && store.importZip(result.filePaths[0]);
+  });
+  handle('app:show-data-folder', async () => {
+    const error = await shell.openPath(dataRoot);
+    if (error) throw new Error(error);
+  });
+  handle('app:version', () => app.getVersion());
+  installMenu();
+  await createWindow();
+  app.on('activate', async () => {
+    if (BrowserWindow.getAllWindows().length === 0) await createWindow();
+  });
+}
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});

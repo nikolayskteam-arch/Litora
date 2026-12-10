@@ -1,0 +1,69 @@
+## 1.0.9 — EPUB 2 navigation and bookmark reliability
+- Unified chapter, bookmark, saved-position and search navigation through one latest-request queue so overlapping jumps cannot race each other.
+- Restores EPUB CFI bookmarks only after the target spine view and iframe are actually ready; waits for stable text layout and verifies the selected range is visible before returning.
+- Bookmark activation now restores the saved text selection as well as scrolling to its exact CFI.
+- Improved continuous-scroll alignment at the end of long books where the scroll position is clamped.
+- Added a generated EPUB 2 regression book with 407 spine documents and 419 NCX links; stress-tests repeated first-click jumps to distant chapters and return to a CFI bookmark.
+
+## 1.0.7 — библиотека, резервное копирование и чтение
+
+Исправлены потеря прогресса и конфликты сохранения, частичное восстановление из ZIP, поиск и переходы EPUB, закладки PDF, примечания FB2 и кодировки RTF. Результаты проверок и инструкции приведены в AUDIT.md.
+
+## 1.0.6 — EPUB TOC jump fix
+
+- Fixed chapter/fragment navigation in continuous EPUB mode.
+- The reader now displays the spine document first, then calculates the anchor's absolute position across the whole-book scroll container.
+- Avoids an epub.js 0.3.x continuous-manager path that can lose the rendered view's offset when navigating to a fragment in an already-rendered section.
+- Added regression tests for absolute scroll-coordinate calculation.
+- Retains the 1.0.5 EPUB viewport and wheel/trackpad fixes.
+
+## 1.0.6 — EPUB scroll and navigation fix
+
+- Bound the app's grid/flex reader area with `min-height: 0` and a `minmax(0, 1fr)` grid row so the EPUB manager gets a real viewport.
+- Forward wheel and touchpad deltas from EPUB.js iframes to the manager scroll container; wheel input inside the iframe no longer gets trapped.
+- Prefer exact NCX-to-spine href lookup before path-resolution fallback for EPUB 2 books.
+- Added regression tests for iframe wheel forwarding, bounded layout, and OPF-relative NCX links.
+- Fixed the Windows builder's npm invocation with `call` so the BAT continues after `npm.cmd`.
+
+## 1.0.4 — EPUB scrolling fix
+- Fixed the EPUB continuous-scroll container sizing: the EPUB reader now has a bounded height and its own scroll area, allowing epub.js to append subsequent spine sections while scrolling.
+- Kept a single continuous view manager when switching between continuous and paginated EPUB modes.
+- Strengthened chapter navigation by resolving the target to an exact epub.js spine href before display.
+- Added regression tests for EPUB rendering mode and viewport sizing.
+
+
+## 1.0.3 — full project audit
+- Fixed a duplicate `async` token in the EPUB navigation handler that could stop the 1.0.2 renderer from compiling as an ES module.
+- Moved EPUB NAV/NCX href resolution into a tested helper; supports nested navigation documents, relative paths, encoded filenames, fragments and fragment-only links; refuses ambiguous suffix matches.
+- Added a spine-based fallback TOC when an EPUB has no usable NAV/NCX table of contents.
+- Added 6 EPUB path-resolution tests and 5 storage/validation tests.
+- Fixed stale async book-open operations so a slow previous book cannot overwrite the book opened afterwards.
+- Fixed reading-mode state, keyboard page navigation, horizontal wheel scrolling and page-mode progress restoration.
+- Restores non-EPUB reading progress proportionally after images/layout settle, rather than relying only on stale pixel offsets.
+- Fixed PDF selection bookmark page anchors; PDF canvases now render lazily near the visible area to reduce peak memory use.
+- Fixed FB2 decoding for Windows-1251 files.
+- Fixed EPUB annotation deletion and prevented duplicate highlight annotations.
+- Added backup recovery for a damaged library state, serialized writes and stricter validation of settings, bookmarks, IDs, filenames and cover images. Removed a risky data-folder fallback to the temporary extraction path of portable EXEs; automatically migrates a previous AppData library into the portable data folder when the latter is empty.
+- Restricted the import list to formats the reader actually supports; MOBI, AZW3 and CBR are no longer advertised as readable formats.
+- Added a Content Security Policy and blocked arbitrary local-file navigation from the app window.
+- Updated build tooling to Electron 45.6.2, electron-builder 26.18.1 and Vite 8.4.2. Updated DOMPurify to 3.5.1, Marked to 18.4.1, Mammoth to 1.13.1 and JSZip to 3.10.2. Requires Node.js 22.12 or newer for building.
+- Added a build-time syntax/test check before packaging.
+
+## 1.0.2
+- Attempted to fix EPUB table-of-contents navigation for links relative to nested NAV/NCX documents. This version contained a renderer syntax issue and should not be used.
+
+## 1.0.1
+- Added more reliable chapter/page navigation for FB2, EPUB, PDF and CBZ.
+- Added active chapter highlighting and clearer navigation error messages.
+- Enabled UTF-8 console output in the Windows build script.
+
+## 1.0.0
+- Reworked Litora as a native desktop Electron application.
+- Added Windows x64 portable EXE packaging configuration.
+- Added GitHub Actions Windows build workflow.
+- Added EPUB.js reader with continuous and paginated modes.
+- Added FB2, TXT, PDF, CBZ, DOCX, Markdown and HTML readers.
+- Added library metadata, covers, favorites, collections and sorting.
+- Added quote bookmarks with context anchors, notes, tags and color highlights.
+- Added reading progress, per-book settings and backup import/export.
+

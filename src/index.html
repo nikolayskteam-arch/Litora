@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self' blob: data: ws://127.0.0.1:5173; frame-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
+  <title>Litora</title>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">L</div>
+        <div class="brand-copy"><div class="brand-name">LITORA</div><div class="brand-sub">PERSONAL LIBRARY</div></div>
+      </div>
+      <button class="add-book-btn" id="add-book"><span>＋</span> Добавить книги</button>
+      <div class="side-label-row"><span>МОЯ БИБЛИОТЕКА</span><span class="count-pill" id="library-count">0</span></div>
+      <div class="library-tools">
+        <input id="library-filter" type="search" placeholder="Поиск по библиотеке">
+        <select id="library-sort" aria-label="Сортировка">
+          <option value="recent">Недавно открытые</option>
+          <option value="title">По названию</option>
+          <option value="author">По автору</option>
+          <option value="added">По дате добавления</option>
+        </select>
+      </div>
+      <div class="book-list" id="book-list"></div>
+      <div class="side-tabs">
+        <button class="side-tab active" data-panel="toc">Оглавление</button>
+        <button class="side-tab" data-panel="bookmarks">Закладки</button>
+        <button class="side-tab" data-panel="details">Инфо</button>
+      </div>
+      <div class="side-panel" id="side-panel">
+        <div class="side-empty">Открой книгу, чтобы увидеть её содержание.</div>
+      </div>
+      <div class="sidebar-bottom">
+        <button class="quiet-button" id="export-backup"><span>↥</span> Резервная копия</button>
+        <button class="quiet-button" id="import-backup"><span>↧</span> Импорт библиотеки</button>
+      </div>
+      <div class="sidebar-foot">
+        <button class="icon-button" id="show-data" title="Папка с данными">⌁</button>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="book-heading">
+          <div class="crumb" id="book-author">ТВОЯ ЛИЧНАЯ БИБЛИОТЕКА</div>
+          <div class="book-title" id="book-title">Добро пожаловать в Litora</div>
+        </div>
+        <div class="toolbar">
+          <label class="search-box">
+            <span>⌕</span>
+            <input id="book-search" type="search" placeholder="Найти в книге…" disabled>
+            <kbd>Ctrl F</kbd>
+          </label>
+          <button class="tool-button" id="search-next" title="Следующее совпадение" disabled>↵</button>
+          <span class="tool-divider"></span>
+          <button class="tool-button text-tool" id="font-down" title="Уменьшить шрифт" disabled>А−</button>
+          <button class="tool-button text-tool" id="font-up" title="Увеличить шрифт" disabled>А＋</button>
+          <button class="tool-button" id="theme-cycle" title="Сменить тему">◐</button>
+          <button class="tool-button" id="open-settings" title="Настройки чтения">⚙</button>
+          <button class="tool-button" id="fullscreen" title="Полноэкранный режим">⛶</button>
+        </div>
+      </header>
+
+      <div class="selection-bar" id="selection-bar">
+        <span class="selection-symbol">✦</span>
+        <span class="selection-preview" id="selection-preview">Выделенный фрагмент</span>
+        <button class="selection-save" id="selection-save">＋ Сохранить как закладку</button>
+        <button class="selection-close" id="selection-close" aria-label="Закрыть">×</button>
+      </div>
+
+      <section class="reader-viewport" id="reader-viewport">
+        <div class="welcome-screen" id="welcome-screen">
+          <div class="welcome-orbit"><div class="welcome-book">L</div></div>
+          <div class="eyebrow">YOUR PERSONAL READING SPACE</div>
+          <h1>Место, где хочется читать.</h1>
+          <p>Открой EPUB, FB2 или другую книгу. Читай непрерывно, выделяй важное, сохраняй цитаты и возвращайся к ним в любой момент.</p>
+          <button class="primary-button" id="welcome-open">Открыть книгу <span>→</span></button>
+          <div class="format-line">EPUB <i>·</i> FB2 <i>·</i> TXT <i>·</i> PDF <i>·</i> DOCX <i>·</i> CBZ</div>
+        </div>
+        <div id="reader" class="reader hidden"></div>
+      </section>
+
+      <footer class="reader-footer">
+        <div class="footer-left"><span class="footer-format" id="footer-format">LITORA 1.0.9</span><span id="footer-status">Готова к чтению</span></div>
+        <div class="progress-group">
+          <span id="progress-label">0%</span>
+          <div class="progress-track"><div class="progress-value" id="progress-value"></div></div>
+          <span id="progress-time">—</span>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <dialog class="modal" id="bookmark-modal">
+    <form method="dialog" id="bookmark-form">
+      <div class="modal-head"><div><div class="modal-kicker">ВАША КОЛЛЕКЦИЯ МЫСЛЕЙ</div><h2>Сохранить закладку</h2></div><button class="modal-x" value="cancel">×</button></div>
+      <blockquote class="quote-preview" id="bookmark-quote"></blockquote>
+      <label class="field-label" for="bookmark-note">Заметка <span>необязательно</span></label>
+      <textarea id="bookmark-note" rows="3" placeholder="Почему этот фрагмент важен?"></textarea>
+      <div class="field-row">
+        <div class="field-col"><label class="field-label" for="bookmark-tag">Метка</label>
+          <select id="bookmark-tag"><option value="">Без метки</option><option>Важное</option><option>Перечитать</option><option>Цитата</option><option>Мысль</option><option>Персонаж</option><option>Сюжет</option></select>
+        </div>
+        <div class="field-col"><span class="field-label">Цвет</span>
+          <div class="color-picks" id="bookmark-colors">
+            <button type="button" class="color-pick active" data-color="#f3d77a" style="--swatch:#f3d77a" aria-label="Жёлтый"></button>
+            <button type="button" class="color-pick" data-color="#a8d7b4" style="--swatch:#a8d7b4" aria-label="Зелёный"></button>
+            <button type="button" class="color-pick" data-color="#a9c8f4" style="--swatch:#a9c8f4" aria-label="Голубой"></button>
+            <button type="button" class="color-pick" data-color="#e8b3c5" style="--swatch:#e8b3c5" aria-label="Розовый"></button>
+            <button type="button" class="color-pick" data-color="#c5b2ed" style="--swatch:#c5b2ed" aria-label="Фиолетовый"></button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions"><button class="secondary-button" value="cancel">Отмена</button><button class="primary-button" id="bookmark-confirm" value="save">Сохранить закладку <span>→</span></button></div>
+    </form>
+  </dialog>
+
+  <dialog class="modal settings-modal" id="settings-modal">
+    <form method="dialog" id="settings-form">
+      <div class="modal-head"><div><div class="modal-kicker">ПРОСТРАНСТВО ЧТЕНИЯ</div><h2>Настройки</h2></div><button class="modal-x" value="cancel">×</button></div>
+      <div class="settings-grid">
+        <label class="setting-control"><span>Тема оформления</span><select id="setting-theme"><option value="dark">Тёмная</option><option value="light">Светлая</option><option value="sepia">Сепия</option></select></label>
+        <label class="setting-control"><span>Шрифт</span><select id="setting-font"><option value="Georgia">Georgia</option><option value="Arial">Arial</option><option value="Verdana">Verdana</option><option value="system-ui">Системный</option><option value="Literata">Literata (если установлена)</option></select></label>
+        <label class="setting-control range-control"><span>Размер текста <b id="setting-size-value">19 px</b></span><input id="setting-size" type="range" min="14" max="34" value="19"></label>
+        <label class="setting-control range-control"><span>Межстрочный интервал <b id="setting-line-value">1.8</b></span><input id="setting-line" type="range" min="1.2" max="2.4" step="0.05" value="1.8"></label>
+        <label class="setting-control range-control"><span>Ширина текста <b id="setting-width-value">820 px</b></span><input id="setting-width" type="range" min="520" max="1200" step="20" value="820"></label>
+        <label class="setting-control"><span>Режим чтения</span><select id="setting-mode"><option value="continuous">Непрерывная прокрутка</option><option value="pages">Страницы</option></select></label>
+      </div>
+      <div class="modal-actions"><button class="secondary-button" value="cancel">Отмена</button><button class="primary-button" id="settings-save" value="save">Применить <span>→</span></button></div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="about-modal">
+    <form method="dialog">
+      <div class="modal-head"><div><div class="modal-kicker">PERSONAL LIBRARY & READING STUDIO</div><h2>Litora 1.0.9</h2></div><button class="modal-x" value="close">×</button></div>
+      <p class="about-copy">Твоя библиотека. Твои правила чтения. Litora хранит книги, прогресс, закладки и заметки, чтобы ты мог продолжать чтение с того места, где остановился.</p>
+      <div class="about-meta"><span>Версия <b id="about-version">1.0.9</b></span></div>
+      <div class="modal-actions"><button class="primary-button" value="close">Понятно</button></div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast"></div>
+  <script type="module" src="/main.js"></script>
+</body>
+</html>
