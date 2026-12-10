@@ -1308,8 +1308,10 @@ async function waitForEpubManagerQueue(manager, isCurrent = () => true, timeout 
   }
 
   const deadline = Date.now() + timeout;
+  let stableRounds = 0;
   while (Date.now() < deadline) {
     if (!isCurrent()) return false;
+    clearEpubManagerTrim(manager);
     const remaining = deadline - Date.now();
     await new Promise((resolve, reject) => {
       const timer = setTimeout(
@@ -1325,7 +1327,16 @@ async function waitForEpubManagerQueue(manager, isCurrent = () => true, timeout 
     await waitForEpubLayout();
 
     const pending = typeof queue.length === 'function' ? queue.length() : 0;
-    if (!queue.running && pending === 0) return true;
+    if (!queue.running && pending === 0) {
+      // A manager task can enqueue view.destroy() behind this barrier. Require
+      // several quiet rounds, separated by the scroll debounce window, before
+      // trusting a cached iframe.
+      stableRounds += 1;
+      if (stableRounds >= 3) return true;
+      await delay(35);
+    } else {
+      stableRounds = 0;
+    }
   }
 
   throw new Error('EPUB: менеджер прокрутки не завершил обновление');
@@ -1574,6 +1585,15 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   // keep it in place and scroll directly to the target anchor.
   const target = fragment ? `${section.href}#${fragment}` : section.href;
   const ensureTargetView = async () => {
+    // Drain queued continuous-manager work before inspecting a cached view.
+    // In particular, update() can have queued view.destroy() while the old
+    // iframe still looks connected; reusing it before that task settles races
+    // the next TOC click and leaves a displayed:false view with no iframe.
+    clearEpubManagerTrim(manager);
+    await waitForEpubManagerQueue(manager, isCurrent);
+    if (!isCurrent()) return null;
+    clearEpubManagerTrim(manager);
+
     let candidate = getEpubSectionView(manager, section);
     if (isEpubSectionViewAttached(candidate)) return candidate;
 
@@ -1597,10 +1617,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
       }
     }
 
-    // Flush older manager work, then prevent its delayed trim from racing
-    // the render of this target. The timer can be scheduled again by the
-    // manager's update() while display() is resolving, so clear it at each
-    // hand-off and keep clearing it while the target iframe finishes loading.
+    // A delayed trim must not race the render of this target.
     clearEpubManagerTrim(manager);
     await waitForEpubManagerQueue(manager, isCurrent);
     if (!isCurrent()) return null;
