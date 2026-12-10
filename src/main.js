@@ -1329,7 +1329,7 @@ function getEpubSectionView(manager, section) {
 
 function isEpubSectionViewAttached(view) {
   const iframe = view?.iframe;
-  const doc = view?.contents?.document || iframe?.contentDocument;
+  const doc = iframe?.contentDocument || view?.contents?.document;
   return Boolean(
     iframe &&
     iframe.isConnected !== false &&
@@ -1345,7 +1345,7 @@ async function waitForEpubSectionView(manager, section, isCurrent, timeout = 120
     if (!isCurrent()) return null;
     const view = getEpubSectionView(manager, section);
     const iframe = view?.iframe;
-    const doc = view?.contents?.document || iframe?.contentDocument;
+    const doc = iframe?.contentDocument || view?.contents?.document;
     // A cached epub.js view can exist before its iframe has been attached or
     // its body has finished loading. Do not treat that intermediate state as
     // a successful first-click navigation.
@@ -1366,7 +1366,7 @@ function findEpubAnchor(doc, fragment) {
 }
 
 async function waitForEpubAnchorLayout(view, anchor, isCurrent, timeout = 2600) {
-  const doc = view?.contents?.document || view?.iframe?.contentDocument;
+  const doc = view?.iframe?.contentDocument || view?.contents?.document;
   if (!doc || !anchor || !view?.iframe) return false;
 
   // Fonts and images above the target can change the iframe's geometry after
@@ -1399,7 +1399,7 @@ async function waitForEpubAnchorLayout(view, anchor, isCurrent, timeout = 2600) 
 }
 
 async function waitForEpubRangeLayout(view, range, isCurrent, timeout = 3000) {
-  const doc = view?.contents?.document || view?.iframe?.contentDocument;
+  const doc = view?.iframe?.contentDocument || view?.contents?.document;
   if (!doc || !range) return false;
   if (doc.fonts?.ready) await Promise.race([doc.fonts.ready.catch(() => {}), delay(1200)]);
   const imageDecode = Promise.all(Array.from(doc.images || []).map(image =>
@@ -1550,13 +1550,13 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
       view = await ensureTargetView();
       if (!view || !isCurrent()) return false;
     }
-    const doc = view.contents?.document || view.iframe?.contentDocument;
+    const doc = view.iframe?.contentDocument || view.contents?.document;
     anchor = findEpubAnchor(doc, fragment);
     if (!anchor) {
       const anchorDeadline = Date.now() + 5000;
       while (!anchor && Date.now() < anchorDeadline && isCurrent() && isEpubSectionViewAttached(view)) {
         await delay(40);
-        anchor = findEpubAnchor(view.contents?.document || view.iframe?.contentDocument, fragment);
+        anchor = findEpubAnchor(view.iframe?.contentDocument || view.contents?.document, fragment);
       }
     }
     if (!anchor) throw new Error(`В главе ${section.href} не найден якорь #${fragment}`);
@@ -1565,7 +1565,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
     if (!stable || !isEpubSectionViewAttached(view) || anchor.isConnected === false) {
       view = await ensureTargetView();
       if (!view || !isCurrent()) return false;
-      anchor = findEpubAnchor(view.contents?.document || view.iframe?.contentDocument, fragment);
+      anchor = findEpubAnchor(view.iframe?.contentDocument || view.contents?.document, fragment);
       if (!anchor) throw new Error(`В главе ${section.href} не найден якорь #${fragment}`);
       await waitForEpubAnchorLayout(view, anchor, isCurrent);
     }
