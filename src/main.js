@@ -2139,7 +2139,8 @@ function getReaderScrollTarget() {
 }
 function getReaderScrollAxis() {
   const manager = state.rendition?.manager;
-  if (manager?.isPaginated && manager.settings?.axis === 'horizontal') return 'horizontal';
+  const flow = state.rendition?.settings?.flow || manager?.settings?.flow;
+  if (flow === 'paginated' || (manager?.isPaginated && manager.settings?.axis === 'horizontal')) return 'horizontal';
   return state.isPageMode && !state.rendition ? 'horizontal' : 'vertical';
 }
 function scrollReaderBy(left, top) {
