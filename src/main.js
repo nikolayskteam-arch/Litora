@@ -690,6 +690,31 @@ async function displayEpubPositionNow(rendition, cfi, isCurrent = () => true) {
   }
   throw new Error(`Не удалось восстановить позицию EPUB: ${section.href}`);
 }
+async function waitForEpubRenditionAttached(rendition, sequence, timeout = 8000) {
+  if (rendition?.started) await rendition.started;
+  if (sequence !== state.openSequence) return false;
+  if (rendition?.manager?.container) return true;
+
+  await new Promise((resolve, reject) => {
+    let timer;
+    const cleanup = () => {
+      clearTimeout(timer);
+      rendition.off?.('attached', onAttached);
+    };
+    const onAttached = () => {
+      cleanup();
+      resolve(true);
+    };
+    rendition.on('attached', onAttached);
+    timer = setTimeout(() => {
+      cleanup();
+      reject(new Error('EPUB: менеджер отображения не прикрепился к читалке'));
+    }, timeout);
+  });
+
+  return sequence === state.openSequence && Boolean(rendition?.manager?.container);
+}
+
 async function openEpub(bytes, bookRecord, sequence) {
   let resolveRenditionReady;
   const renditionReady = new Promise(resolve => { resolveRenditionReady = resolve; });
@@ -820,6 +845,12 @@ async function openEpub(bytes, bookRecord, sequence) {
     updateProgress(bookRecord.progress);
     persistState();
   });
+  // A Rendition object exists before epub.js has attached its manager and
+  // created the actual scroll container. Do not release queued TOC clicks
+  // until the "attached" event confirms that the continuous manager is ready.
+  const managerAttached = await waitForEpubRenditionAttached(rendition, sequence);
+  if (!managerAttached || sequence !== state.openSequence) return;
+
   // Enqueue the initial saved-position restore before releasing queued TOC
   // clicks. A click made while the EPUB is opening can then supersede this
   // restore in the latest-task queue instead of waiting for an unnecessary
@@ -1463,6 +1494,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   console.info('Litora: EPUB target routing', {
     href: rawHref, resolved, section: section.href, fragment,
     flow, isPaginated: manager?.isPaginated, isContinuous,
+    hasManagerContainer: Boolean(manager?.container),
     viewAlreadyRendered: Boolean(existingView)
   });
 
