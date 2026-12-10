@@ -257,6 +257,7 @@ try {
     const top = rect && frameRect.top + rect.top;
     return host && heading?.textContent === 'Глава 1' && top >= host.top - 4 && top < host.bottom;
   }));
+  await page.waitForFunction(() => document.querySelector('.toc-item.active')?.dataset.tocIndex === '0');
   const waitForChapter = async chapter => {
     await page.waitForFunction(chapter => {
       const host = document.querySelector('.epub-container')?.getBoundingClientRect();
@@ -266,6 +267,10 @@ try {
         return h?.textContent === `Глава ${chapter}` && y >= host.top - 4 && y < host.bottom;
       });
     }, chapter);
+    await page.waitForFunction(chapter =>
+      document.querySelector('.toc-item.active')?.dataset.tocIndex === String(chapter - 1),
+      chapter
+    );
   };
   await page.click('.toc-item:nth-child(4)');
   await waitForChapter(4);
