@@ -64,7 +64,7 @@ async function epub2Large() {
 
   for (let fileIndex = 1; fileIndex <= chapterCount; fileIndex += 1) {
     const targets = targetsByFile[fileIndex - 1]
-      .map(target => `<span id="${target.id}"><div class="title"><p class="target-title">${target.label}</p></div></span>`)
+      .map((target, index) => `${index ? '<p>Текст между логическими главами в одном XHTML-файле.</p>'.repeat(14) : ''}<span id="${target.id}"><div class="title"><p class="target-title">${target.label}</p></div></span>`)
       .join('');
     const quote = fileIndex === chapterFileIndex(chapterCount)
       ? '<p>Уникальная цитата для закладки 407. Этот фрагмент должен открываться по сохранённой закладке.</p>'
@@ -176,6 +176,26 @@ try {
   assert.match(await page.locator('#side-panel').innerText(),/Подглава/);
   await page.click('a[href="#fb2-note"]');
   assert.match(await page.locator('#fb2-note').innerText(), /Текст примечания/);
+  await page.evaluate(() => {
+    window.__litoraTocSnapshots = [];
+    const panel = document.querySelector('#side-panel');
+    window.__litoraTocSnapshots.push(panel.innerText);
+    window.__litoraTocObserver = new MutationObserver(() => {
+      window.__litoraTocSnapshots.push(panel.innerText);
+    });
+    window.__litoraTocObserver.observe(panel, { subtree:true, childList:true, characterData:true });
+  });
+  await page.click('[data-book-id="testbook-epub"]');
+  await page.waitForFunction(() => document.getElementById('toast').textContent === 'Открыта книга: Тест EPUB');
+  await page.waitForFunction(() => document.querySelectorAll('.toc-item').length === 4);
+  const tocSnapshots = await page.evaluate(() => {
+    window.__litoraTocObserver?.disconnect();
+    return window.__litoraTocSnapshots;
+  });
+  assert.ok(tocSnapshots.some(text => text.includes('Загружаем оглавление EPUB')), 'EPUB opening should show a loading state instead of a false empty-TOC message');
+  assert.ok(tocSnapshots.every(text => !text.includes('Оглавление не найдено')), 'switching FB2 -> EPUB must not report that its TOC is missing while it is loading');
+  console.log('PASS FB2 -> EPUB, TOC loading state and navigation refresh');
+  await opened('fb2','Тест FB2');
   console.log('PASS FB2, nested chapter and footnote');
   for (const [fmt, text] of [['md','Жирный'],['rtf','Привет'],['docx','Строка DOCX']]) {
     await opened(fmt); assert.ok((await page.locator('#reader').innerText()).includes(text));
@@ -271,6 +291,7 @@ try {
     { index:tocIndexForVolume(1), anchor:'volume-1', label:'Том 1' },
     { index:tocIndexForChapter(1), anchor:'chapter-1', label:'Глава 1' },
     { index:tocIndexForChapter(2), anchor:'chapter-2', label:'Глава 2' },
+    { index:tocIndexForChapter(3), anchor:'chapter-3', label:'Глава 3' },
     { index:tocIndexForChapter(4), anchor:'chapter-4', label:'Глава 4' },
     { index:tocIndexForVolume(2), anchor:'volume-2', label:'Том 2' },
     { index:tocIndexForChapter(38), anchor:'chapter-38', label:'Глава 38' },
@@ -285,12 +306,36 @@ try {
   ];
   for (const jump of chapterJumps) {
     let previousActiveIndex = -1;
+    let sectionStartTop = null;
     if (jump.label === 'Глава 4') {
       // Chapter 3 and chapter 4 share one XHTML file. epub.js first reports
       // the resource-level relocation; the TOC must not briefly select chapter 3.
       previousActiveIndex = await page.locator('.toc-item.active')
         .evaluate(element => Number(element.dataset.tocIndex)).catch(() => -1);
+      const before = await page.evaluate(() => {
+        const container = document.querySelector('.epub-container');
+        const frame = [...document.querySelectorAll('#reader iframe')]
+          .find(item => item.contentDocument?.getElementById('chapter-4'));
+        if (!container || !frame) return null;
+        const containerRect = container.getBoundingClientRect();
+        const frameRect = frame.getBoundingClientRect();
+        return {
+          current: container.scrollTop,
+          sectionStart: container.scrollTop + frameRect.top - containerRect.top
+        };
+      });
+      assert.ok(before, 'same-XHTML test view should already be rendered');
+      sectionStartTop = before.sectionStart;
+      assert.ok(
+        Math.abs(before.current - sectionStartTop) > 80,
+        'same-XHTML fixture must place chapter 3 well below the start of its document'
+      );
       await page.evaluate(() => {
+        window.__litoraScrollHistory = [];
+        const container = document.querySelector('.epub-container');
+        window.__litoraScrollObserver = () => window.__litoraScrollHistory.push(container.scrollTop);
+        container.addEventListener('scroll', window.__litoraScrollObserver, { passive:true });
+        window.__litoraScrollHistory.push(container.scrollTop);
         window.__litoraTocActiveHistory = [];
         const panel = document.querySelector('#side-panel');
         window.__litoraTocActiveObserver = new MutationObserver(() => {
@@ -312,13 +357,23 @@ try {
     );
 
     if (jump.label === 'Глава 4') {
-      const activeHistory = await page.evaluate(() => {
+      await page.waitForTimeout(100);
+      const observed = await page.evaluate(() => {
+        const container = document.querySelector('.epub-container');
+        container?.removeEventListener('scroll', window.__litoraScrollObserver);
         window.__litoraTocActiveObserver?.disconnect();
-        return window.__litoraTocActiveHistory;
+        return {
+          scrollHistory: window.__litoraScrollHistory,
+          activeHistory: window.__litoraTocActiveHistory
+        };
       });
       assert.ok(
-        activeHistory.every(index => index === previousActiveIndex || index === jump.index),
-        `TOC briefly highlighted an unrelated chapter while navigating to chapter 4: ${activeHistory.join(', ')}`
+        observed.activeHistory.every(index => index === previousActiveIndex || index === jump.index),
+        `TOC briefly highlighted an unrelated chapter while navigating to chapter 4: ${observed.activeHistory.join(', ')}`
+      );
+      assert.ok(
+        !observed.scrollHistory.some(top => Math.abs(top - sectionStartTop) < 12),
+        `Text jumped to the start of the shared XHTML before chapter 4: ${observed.scrollHistory.join(', ')} (section start ${sectionStartTop})`
       );
     }
   }
