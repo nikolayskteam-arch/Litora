@@ -21,7 +21,7 @@ const $ = id => controls.get(id) || controls.get('side-panel').querySelector('#'
 const state = {
   books: [], settings: {}, current: null, currentFormat: '',
   epub: null, rendition: null, pdf: null, pendingSelection: null, selectedColor: '#f3d77a',
-  activePanel: 'toc', searchHits: [], searchIndex: -1, currentTocIndex: -1, saveTimer: null,
+  activePanel: 'toc', searchHits: [], searchIndex: -1, currentTocIndex: -1, tocNavigationSequence: 0, pendingTocNavigation: null, saveTimer: null,
   readingTimer: null, lastTick: Date.now(), isPageMode: false, currentLocation: null,
   pendingEpubSelection: null, openSequence: 0, searchSequence: 0, searchQuery: '', ready: false, initialized: false, generation: 0, objectUrls: [], pdfObserver: null, pdfPageStates: new Map(), epubNavigationQueue: createLatestTaskQueue()
 };
@@ -763,13 +763,20 @@ async function openEpub(bytes, bookRecord, sequence) {
     if (location?.start?.cfi) bookRecord.cfi = location.start.cfi;
     if (location.atEnd) bookRecord.progress = 1;
     else if (book.locations.length() && Number.isFinite(location?.start?.percentage)) bookRecord.progress = location.start.percentage;
-    const currentHref = String(location?.start?.href || '').split('#')[0];
-    const active = state.currentToc?.[state.currentTocIndex];
-    const tocIndex = active?.resource === currentHref ? state.currentTocIndex :
-      (state.currentToc || []).findIndex(item => item.resource === currentHref);
-    if (tocIndex >= 0 && tocIndex !== state.currentTocIndex) {
-      state.currentTocIndex = tocIndex;
-      if (state.activePanel === 'toc') document.querySelectorAll('.toc-item').forEach((button, index) => button.classList.toggle('active', index === tocIndex));
+    // During a TOC click, epub.js may emit an intermediate relocated event
+    // for the spine document before Litora has finished scrolling to the
+    // requested fragment. Several NCX entries can share that same XHTML file;
+    // selecting the first matching resource briefly highlights the wrong
+    // chapter. Keep the current highlight until the requested anchor is ready.
+    if (!state.pendingTocNavigation) {
+      const currentHref = String(location?.start?.href || '').split('#')[0];
+      const active = state.currentToc?.[state.currentTocIndex];
+      const tocIndex = active?.resource === currentHref ? state.currentTocIndex :
+        (state.currentToc || []).findIndex(item => item.resource === currentHref);
+      if (tocIndex >= 0 && tocIndex !== state.currentTocIndex) {
+        state.currentTocIndex = tocIndex;
+        if (state.activePanel === 'toc') document.querySelectorAll('.toc-item').forEach((button, index) => button.classList.toggle('active', index === tocIndex));
+      }
     }
     bookRecord.lastRead = Date.now();
     updateProgress(bookRecord.progress);
@@ -1533,12 +1540,15 @@ async function scrollEpubAnchor(manager, view, anchor, isCurrent = () => true) {
 async function openTocItem(index) {
   const item = state.currentToc?.[index];
   if (!item) return;
+  let tocNavigationId = null;
 
   try {
     // EPUB navigation is handled by epub.js because each chapter may live in
     // its own XHTML document inside the book archive.
     if (state.rendition && state.epub) {
       const queue = state.epubNavigationQueue;
+      tocNavigationId = ++state.tocNavigationSequence;
+      state.pendingTocNavigation = { id: tocNavigationId, index };
       const task = queue.enqueue(async isCurrent => {
         const rendition = state.rendition;
         const book = state.epub;
@@ -1590,6 +1600,10 @@ async function openTocItem(index) {
   } catch (err) {
     console.error('Litora: TOC navigation failed', { index, item, format: state.currentFormat }, err);
     toast('Не удалось перейти к главе. Подробности записаны в журнал приложения.');
+  } finally {
+    if (tocNavigationId !== null && state.pendingTocNavigation?.id === tocNavigationId) {
+      state.pendingTocNavigation = null;
+    }
   }
 }
 function resetSearch() {
