@@ -183,6 +183,11 @@ try {
   assert.equal(await page.locator('#auto-scroll-toggle').isDisabled(), false);
   assert.equal(await page.locator('body').getAttribute('data-theme'), 'sepia');
   assert.ok(await page.locator('#reader-viewport').evaluate(v => Math.abs(v.scrollTop/(v.scrollHeight-v.clientHeight) - .5) < .02));
+  await page.locator('#open-settings').focus();
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => document.querySelector('#settings-modal')?.open === true);
+  await page.locator('#settings-modal .secondary-button').click();
+  console.log('PASS native Space activation on focused buttons');
   await page.click('#open-settings'); await page.selectOption('#setting-theme','light');
   await page.click('#settings-modal .secondary-button'); await page.click('#open-settings');
   assert.equal(await page.locator('#setting-theme').inputValue(), 'sepia');
