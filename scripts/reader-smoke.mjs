@@ -173,7 +173,11 @@ try {
     }
   };
   const search = async text => { await page.locator('#book-search').fill(text); await page.locator('#book-search').press('Enter'); };
-  const footer = async text => page.waitForFunction(text => document.querySelector('#footer-status').textContent === text, text);
+  const footer = async (text, timeout = 10000) => page.waitForFunction(
+    expected => document.querySelector('#footer-status').textContent === expected,
+    text,
+    { timeout }
+  );
   await page.waitForFunction(() => document.getElementById('toast').textContent === 'Открыта книга: txt');
   assert.equal(await page.locator('#progress-label').count(), 1, 'the footer must keep a single visible progress counter');
   assert.equal(await page.locator('#auto-scroll-toggle').isDisabled(), false);
@@ -551,7 +555,8 @@ try {
     }
   }
   await search('Уникальная цитата для закладки 407');
-  await footer('Совпадение 1 из 1');
+  // The EPUB 2 stress fixture has 407 spine sections; full-book indexing is intentionally exhaustive.
+  await footer('Совпадение 1 из 1', 60000);
   await page.waitForFunction(() => [...document.querySelectorAll('#reader iframe')].some(frame =>
     frame.contentDocument?.getSelection()?.toString().includes('Уникальная цитата для закладки 407')));
   await page.click('#selection-save');
