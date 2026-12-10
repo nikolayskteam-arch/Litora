@@ -1404,10 +1404,21 @@ function isEpubSectionViewAttached(view) {
   );
 }
 
+function clearEpubManagerTrim(manager) {
+  // ContinuousViewManager schedules a delayed trim after updating offscreen
+  // views. While a target iframe is loading, that trim can run before the new
+  // view is marked displayed and remove the very section being navigated to.
+  if (manager?.trimTimeout) {
+    clearTimeout(manager.trimTimeout);
+    manager.trimTimeout = undefined;
+  }
+}
+
 async function waitForEpubSectionView(manager, section, isCurrent, timeout = 12000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (!isCurrent()) return null;
+    clearEpubManagerTrim(manager);
     const view = getEpubSectionView(manager, section);
     // A cached epub.js view can exist before its iframe has been attached or
     // its body has finished loading. Do not treat that intermediate state as
@@ -1426,15 +1437,17 @@ async function waitForEpubSectionView(manager, section, isCurrent, timeout = 120
       elementConnected: view.element?.isConnected,
       hasDocumentBody: Boolean((view.iframe?.contentDocument || view.contents?.document)?.body)
     }));
-  console.error('Litora: EPUB section view did not become ready', {
+  console.error('Litora: EPUB section view did not become ready ' + JSON.stringify({
     section: section.href,
     sectionIndex: section.index,
     matchingViews,
+    viewCount: (manager?.views?.all?.() || []).length,
+    trimTimeoutPending: Boolean(manager?.trimTimeout),
     managerQueueLength: typeof manager?.q?.length === 'function' ? manager.q.length() : null,
     managerQueueRunning: manager?.q?.running,
     scrollTop: manager?.container?.scrollTop,
     scrollHeight: manager?.container?.scrollHeight
-  });
+  }));
   throw new Error(`Глава не успела загрузиться: ${section.href}`);
 }
 
@@ -1584,19 +1597,23 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
       }
     }
 
-    // A trim scheduled for the previous viewport must not remove the target
-    // while epub.js is recreating it for this navigation.
-    if (manager?.trimTimeout) {
-      clearTimeout(manager.trimTimeout);
-      manager.trimTimeout = undefined;
-    }
+    // Flush older manager work, then prevent its delayed trim from racing
+    // the render of this target. The timer can be scheduled again by the
+    // manager's update() while display() is resolving, so clear it at each
+    // hand-off and keep clearing it while the target iframe finishes loading.
+    clearEpubManagerTrim(manager);
+    await waitForEpubManagerQueue(manager, isCurrent);
+    if (!isCurrent()) return null;
+    clearEpubManagerTrim(manager);
 
     // For a not-yet-rendered section, pass the full fragment to epub.js. Its
     // manager applies the target offset before showing the newly loaded view.
     await displayEpub(rendition, target);
     if (!isCurrent()) return null;
+    clearEpubManagerTrim(manager);
     await waitForEpubManagerQueue(manager, isCurrent);
     if (!isCurrent()) return null;
+    clearEpubManagerTrim(manager);
     return waitForEpubSectionView(manager, section, isCurrent);
   };
 
