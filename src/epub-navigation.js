@@ -7,6 +7,19 @@
 
 const INTERNAL_ORIGIN = 'https://litora.invalid';
 
+/** Explicit rendition flow wins over a manager flag that may lag during a mode change. */
+export function isEpubPaginatedFlow(flow, isPaginated) {
+  if (flow === 'paginated') return true;
+  if (flow === 'scrolled-continuous' || flow === 'scrolled-doc') return false;
+  return isPaginated === true;
+}
+
+export function isEpubContinuousFlow(flow, isPaginated) {
+  if (flow === 'paginated') return false;
+  if (flow === 'scrolled-continuous' || flow === 'scrolled-doc') return true;
+  return isPaginated === false;
+}
+
 export function normalizeEpubPath(value) {
   let input = String(value ?? '').trim().replace(/\\/g, '/');
   if (!input) return '';

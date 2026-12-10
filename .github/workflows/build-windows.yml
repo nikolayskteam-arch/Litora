@@ -59,7 +59,7 @@ jobs:
 
       - name: Test packaged Windows reader
         shell: pwsh
-        run: ./scripts/windows-smoke.ps1 -Executable (Get-Item release-1.0.9/*.exe).FullName
+        run: ./scripts/windows-smoke.ps1 -Executable (Get-Item release-1.10.1/*.exe).FullName
 
       - name: Stress-test EPUB chapters and CFI bookmarks in Chromium
         shell: pwsh
@@ -71,7 +71,7 @@ jobs:
       - name: Upload Litora EXE
         uses: actions/upload-artifact@v4
         with:
-          name: Litora-1.0.9-Portable-Windows-x64
-          path: release-1.0.9/*.exe
+          name: Litora-1.10.1-Portable-Windows-x64
+          path: release-1.10.1/*.exe
           if-no-files-found: error
           retention-days: 30

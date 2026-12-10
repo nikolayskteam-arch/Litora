@@ -76,6 +76,7 @@ button:disabled,input:disabled{opacity:.42;cursor:not-allowed}
 .search-box kbd{font-size:8px;color:var(--muted);border:1px solid var(--line);padding:2px 4px;border-radius:3px;white-space:nowrap}
 .tool-button{height:34px;min-width:33px;padding:0 8px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font-size:15px}
 .tool-button:hover:not(:disabled){background:var(--panel-2);border-color:var(--line);color:var(--text)}
+.auto-scroll-button.active{color:var(--gold);background:var(--panel-2);border-color:var(--line)}
 .text-tool{font-size:12px;font-weight:700}
 .tool-divider{height:22px;width:1px;background:var(--line);margin:0 4px}
 .selection-bar{display:none;align-items:center;gap:10px;min-height:42px;padding:5px 22px;background:color-mix(in srgb,var(--gold) 13%,var(--sidebar));border-bottom:1px solid var(--line)}
@@ -84,7 +85,9 @@ button:disabled,input:disabled{opacity:.42;cursor:not-allowed}
 .selection-preview{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:10px}
 .selection-save{border:1px solid #b9a47766;background:var(--gold);color:#262a31;padding:7px 11px;border-radius:6px;font-size:10px;font-weight:700}
 .selection-close{border:0;background:transparent;color:var(--muted);font-size:18px}
-.reader-viewport{flex:1;min-height:0;height:0;overflow:auto;position:relative;background:var(--reader-bg);scroll-behavior:smooth}
+.reader-viewport{flex:1;min-height:0;height:0;overflow:auto;position:relative;background:var(--reader-bg);scroll-behavior:auto}
+/* epub.js owns this scroll container: keep wheel and chapter-anchor movement instant. */
+.smooth-scroll .reader-viewport,.smooth-scroll .reader{scroll-behavior:smooth}
 .welcome-screen{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:35px}
 .welcome-orbit{width:100px;height:100px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle,#d8c29a18 0 48%,transparent 49%),radial-gradient(circle,transparent 58%,#d8c29a25 59% 60%,transparent 61%);margin-bottom:26px}
 .welcome-book{width:52px;height:65px;border:1px solid #d8c29a88;border-radius:5px 9px 9px 5px;display:grid;place-items:center;background:linear-gradient(145deg,#3b4658,#222b39);box-shadow:5px 6px 12px #0004;color:#e0cba5;font:700 34px Georgia,serif}
@@ -131,8 +134,12 @@ button:disabled,input:disabled{opacity:.42;cursor:not-allowed}
 .footer-left{display:flex;align-items:center;gap:12px;min-width:0}
 .footer-format{color:var(--gold);font-weight:750;letter-spacing:.1em}
 .progress-group{display:flex;align-items:center;gap:10px;width:min(360px,45%)}
-.progress-track{height:3px;background:var(--line);border-radius:5px;flex:1;overflow:hidden}
-.progress-value{height:100%;width:0;background:var(--gold);transition:width .2s}
+.progress-track{height:12px;position:relative;display:flex;align-items:center;background:transparent;border-radius:5px;flex:1;overflow:hidden;cursor:pointer;touch-action:none}
+.progress-track::before{content:"";position:absolute;inset:4.5px 0;background:var(--line);border-radius:5px}
+.progress-track:focus-visible{outline:1px solid var(--gold);outline-offset:3px}
+.progress-track.disabled{cursor:default;opacity:.7}
+.progress-value{position:relative;z-index:1;height:3px;width:0;background:var(--gold);border-radius:5px;transition:width .2s}
+.progress-track.seeking .progress-value{width:var(--seek-preview)!important;transition:none}
 .modal{width:min(560px,calc(100vw - 32px));border:1px solid var(--line);border-radius:15px;background:var(--sidebar);color:var(--text);padding:0;box-shadow:var(--shadow)}
 .modal::backdrop{background:#06090fbd;backdrop-filter:blur(4px)}
 .modal form{padding:22px}
@@ -152,7 +159,10 @@ button:disabled,input:disabled{opacity:.42;cursor:not-allowed}
 .color-pick.active{outline:2px solid var(--gold);outline-offset:3px}
 .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:22px}
 .secondary-button{border:1px solid var(--line);background:var(--panel);color:var(--text);padding:10px 14px;border-radius:7px;font-size:10px}
+.settings-modal{max-height:calc(100vh - 32px);overflow-y:auto}
 .settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px 22px}
+.setting-check{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:36px}
+.setting-check input[type=checkbox]{width:16px;height:16px;accent-color:var(--gold);margin:0}
 .setting-control{display:grid;gap:8px;color:var(--muted);font-size:10px}
 .setting-control select{height:36px}
 .setting-control span{display:flex;justify-content:space-between}

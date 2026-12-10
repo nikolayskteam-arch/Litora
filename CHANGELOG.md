@@ -1,3 +1,20 @@
+## 1.10.1 — reader controls and EPUB navigation fixes
+- Removed global smooth scrolling from epub.js's manager container. Chapter navigation and wheel input now remain immediate instead of being interrupted by overlapping CSS animations.
+- Forwarded wheel input from EPUB iframes with instant scrolling while preserving configured speed; pointer and touch interaction now pauses automatic scrolling.
+- Reworked automatic scrolling to advance the actual scroll position by elapsed time, guard stale animation frames, and stop at the end or when the scroll target stalls.
+- Stop automatic scrolling before TOC, bookmark, and search navigation so a chapter jump cannot be immediately scrolled away.
+- Improved chapter-navigation error feedback and extended Chromium coverage for EPUB auto-scroll followed by a TOC jump.
+- Verify stored book hashes when reading and exporting backups; duplicate imports repair corrupted local book bytes instead of silently deduplicating against them.
+- Bumped the portable Windows build to 1.10.1 so the fixed build is distinguishable from the original 1.10.0 artifact.
+
+## 1.10.0 — EPUB progress and reader controls
+- Fixed EPUB progress staying at 0% while epub.js builds its CFI location map: the existing single progress indicator now uses a spine/page estimate immediately and switches to exact CFI progress when indexing completes.
+- Added configurable wheel speed, smooth keyboard transitions, adjustable automatic scrolling, and Home/End, PageUp/PageDown, Space and arrow-key navigation.
+- Made the existing progress bar seekable by click, drag and keyboard, without adding any second counter.
+- Kept the footer layout unchanged: one progress percentage, one progress bar and one reading-time display.
+- Added unit and Chromium regression coverage for early EPUB progress, settings, keyboard controls and automatic scrolling.
+- Persisted and validated wheel speed, smooth-scrolling and auto-scroll preferences globally and per book; corrected the near-start progress-seek smoke assertion.
+
 ## 1.0.9 — EPUB 2 navigation and bookmark reliability
 - Unified chapter, bookmark, saved-position and search navigation through one latest-request queue so overlapping jumps cannot race each other.
 - Restores EPUB CFI bookmarks only after the target spine view and iframe are actually ready; waits for stable text layout and verifies the selected range is visible before returning.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeEpubPath, resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, createLatestTaskQueue } from '../src/epub-navigation.js';
+import { normalizeEpubPath, resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, createLatestTaskQueue, isEpubContinuousFlow, isEpubPaginatedFlow } from '../src/epub-navigation.js';
 
 function makeBook({ navPath = 'nav/nav.xhtml', spine = ['Text/chapter-1.xhtml', 'Text/chapter-2.xhtml'] } = {}) {
   const root = 'OEBPS/';
@@ -187,4 +187,15 @@ test('keeps an explicit loading state separate from an empty EPUB TOC result', (
   const empty = buildEpubToc(makeBook({ spine:[] }), { toc:[] });
   assert.equal(empty.source, 'spine');
   assert.equal(empty.items.length, 0);
+});
+
+test('explicit rendition flow takes precedence over a stale manager pagination flag', () => {
+  assert.equal(isEpubPaginatedFlow('paginated', false), true);
+  assert.equal(isEpubContinuousFlow('paginated', false), false);
+  assert.equal(isEpubPaginatedFlow('scrolled-continuous', true), false);
+  assert.equal(isEpubContinuousFlow('scrolled-continuous', true), true);
+  assert.equal(isEpubPaginatedFlow('', true), true);
+  assert.equal(isEpubContinuousFlow('', false), true);
+  assert.equal(isEpubPaginatedFlow('', undefined), false);
+  assert.equal(isEpubContinuousFlow('', undefined), false);
 });
