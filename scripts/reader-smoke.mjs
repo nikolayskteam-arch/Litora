@@ -21,22 +21,54 @@ async function epub() {
 async function epub2Large() {
   const zip = new JSZip();
   const chapterCount = 407;
+  // Match the supplied EPUB's NCX shape: 12 volume-level entries with 407
+  // nested chapter entries, 407 spine documents, and 404 linked XHTML files.
+  const volumeSizes = [37,30,33,27,34,38,34,37,32,37,35,33];
+  const chapterFileIndex = chapter => chapter <= 6 ? Math.ceil(chapter / 2) : chapter - 3;
+  const volumes = [];
+  let nextChapter = 1;
+  let playOrder = 0;
+  for (let volume = 1; volume <= volumeSizes.length; volume += 1) {
+    const firstChapter = nextChapter;
+    const chapters = Array.from({ length: volumeSizes[volume - 1] }, (_, index) => firstChapter + index);
+    volumes.push({ volume, firstChapter, chapters, playOrder: ++playOrder });
+    nextChapter += volumeSizes[volume - 1];
+  }
+  assert.equal(nextChapter, chapterCount + 1);
   zip.file('mimetype', 'application/epub+zip');
   zip.file('META-INF/container.xml', '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="OPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
   zip.file('OPS/content.opf', `<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="bookid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">litora-epub2-large</dc:identifier><dc:title>Тест EPUB 2 — 407 разделов</dc:title><dc:language>ru</dc:language></metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>${Array.from({length:chapterCount},(_,i)=>`<item id="c${i+1}" href="c${i+1}.xhtml" media-type="application/xhtml+xml"/>`).join('')}</manifest><spine toc="ncx">${Array.from({length:chapterCount},(_,i)=>`<itemref idref="c${i+1}"/>`).join('')}</spine></package>`);
-  const nav = [];
-  for (let chapter = 1; chapter <= chapterCount; chapter += 1) {
-    nav.push({ chapter, anchor:`heading-${chapter}`, label:`Глава ${chapter}` });
-    // The real EPUB has 419 NCX links for 407 spine documents: some documents
-    // contain more than one navigable heading. Mirror that shape in the fixture.
-    if (chapter <= 12) nav.push({ chapter, anchor:`extra-${chapter}`, label:`Дополнительный раздел ${chapter}` });
+
+  const targetsByFile = Array.from({ length: chapterCount }, () => []);
+  for (const volume of volumes) {
+    targetsByFile[chapterFileIndex(volume.firstChapter) - 1].push({
+      id: `volume-${volume.volume}`, label: `Том ${volume.volume}`
+    });
+    for (const chapter of volume.chapters) {
+      targetsByFile[chapterFileIndex(chapter) - 1].push({
+        id: `chapter-${chapter}`, label: `Глава ${chapter}`
+      });
+    }
   }
-  zip.file('OPS/toc.ncx', `<?xml version="1.0" encoding="UTF-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="litora-epub2-large"/></head><docTitle><text>Тест EPUB 2 — 407 разделов</text></docTitle><navMap>${nav.map((item,i)=>`<navPoint id="n${i+1}" playOrder="${i+1}"><navLabel><text>${item.label}</text></navLabel><content src="c${item.chapter}.xhtml#${item.anchor}"/></navPoint>`).join('')}</navMap></ncx>`);
-  for (let chapter = 1; chapter <= chapterCount; chapter += 1) {
-    const extra = chapter <= 12 ? `<p id="extra-${chapter}">Дополнительный раздел ${chapter}</p>` : '';
-    const quote = chapter === chapterCount ? '<p>Уникальная цитата для закладки 407. Этот фрагмент должен открываться по сохранённой закладке.</p>' : '';
-    const body = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Глава ${chapter}</title></head><body><h1 id="heading-${chapter}">Глава ${chapter}</h1>${extra}${'<p>Длинный текст для проверки непрерывной прокрутки и последовательного перехода между документами EPUB.</p>'.repeat(14)}${quote}</body></html>`;
-    zip.file(`OPS/c${chapter}.xhtml`, body);
+
+  zip.file('OPS/toc.ncx', `<?xml version="1.0" encoding="UTF-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="litora-epub2-large"/></head><docTitle><text>Тест EPUB 2 — 407 разделов</text></docTitle><navMap>${volumes.map(volume => {
+    const root = `<navPoint id="v${volume.volume}" playOrder="${volume.playOrder}"><navLabel><text>Том ${volume.volume}</text></navLabel><content src="c${chapterFileIndex(volume.firstChapter)}.xhtml#volume-${volume.volume}"/>`;
+    const children = volume.chapters.map(chapter => {
+      playOrder += 1;
+      return `<navPoint id="n${chapter}" playOrder="${playOrder}"><navLabel><text>Глава ${chapter}</text></navLabel><content src="c${chapterFileIndex(chapter)}.xhtml#chapter-${chapter}"/></navPoint>`;
+    }).join('');
+    return `${root}${children}</navPoint>`;
+  }).join('')}</navMap></ncx>`);
+
+  for (let fileIndex = 1; fileIndex <= chapterCount; fileIndex += 1) {
+    const targets = targetsByFile[fileIndex - 1]
+      .map(target => `<span id="${target.id}"><div class="title"><p class="target-title">${target.label}</p></div></span>`)
+      .join('');
+    const quote = fileIndex === chapterFileIndex(chapterCount)
+      ? '<p>Уникальная цитата для закладки 407. Этот фрагмент должен открываться по сохранённой закладке.</p>'
+      : '';
+    const body = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Раздел ${fileIndex}</title></head><body><span>${targets}</span>${'<p>Длинный текст для проверки непрерывной прокрутки и последовательного перехода между документами EPUB.</p>'.repeat(14)}${quote}</body></html>`;
+    zip.file(`OPS/c${fileIndex}.xhtml`, body);
   }
   return packed(zip);
 }
@@ -202,22 +234,56 @@ try {
   await opened('epub2large','Тест EPUB 2 — 407 разделов');
   await page.click('[data-panel="toc"]');
   assert.equal(await page.locator('.toc-item').count(),419);
-  const tocIndexForChapter = chapter => chapter - 1 + Math.min(chapter - 1, 12);
-  const waitForLargeChapter = async chapter => {
-    await page.waitForFunction(chapter => {
+  const volumeSizes = [37,30,33,27,34,38,34,37,32,37,35,33];
+  const tocIndexForVolume = volume => volumeSizes.slice(0, volume - 1).reduce((sum, size) => sum + size + 1, 0);
+  const tocIndexForChapter = chapter => {
+    let firstChapter = 1;
+    let index = 0;
+    for (const size of volumeSizes) {
+      if (chapter >= firstChapter && chapter < firstChapter + size) {
+        return index + 1 + chapter - firstChapter;
+      }
+      index += size + 1;
+      firstChapter += size;
+    }
+    throw new Error(`Unknown EPUB 2 test chapter: ${chapter}`);
+  };
+  const waitForLargeTarget = async (anchorId, expectedText) => {
+    await page.waitForFunction(({ anchorId, expectedText }) => {
       const host = document.querySelector('.epub-container')?.getBoundingClientRect();
       return host && [...document.querySelectorAll('#reader iframe')].some(frame => {
-        const heading = frame.contentDocument?.getElementById(`heading-${chapter}`);
-        const rect = heading?.getBoundingClientRect();
+        const anchor = frame.contentDocument?.getElementById(anchorId);
+        const title = anchor?.querySelector('.target-title');
+        const rect = title?.getBoundingClientRect();
         const frameRect = frame.getBoundingClientRect();
         const top = rect && frameRect.top + rect.top;
-        return rect && rect.height > 0 && top >= host.top - 8 && top < host.bottom;
+        return title?.textContent?.trim() === expectedText && rect?.height > 0
+          && top >= host.top - 8 && top < host.bottom;
       });
-    }, chapter, { timeout:15000 });
+    }, { anchorId, expectedText }, { timeout:15000 });
   };
-  for (const chapter of [4,407,2,407,13,4,406,1,407,3,200,407]) {
-    await page.click(`.toc-item:nth-child(${tocIndexForChapter(chapter) + 1})`);
-    await waitForLargeChapter(chapter);
+  // Each jump is a single click. The first volume and its first chapters share
+  // XHTML files; the test verifies the exact nested NCX anchor, not just that
+  // some heading from the same spine document became visible.
+  const chapterJumps = [
+    { index:tocIndexForVolume(1), anchor:'volume-1', label:'Том 1' },
+    { index:tocIndexForChapter(1), anchor:'chapter-1', label:'Глава 1' },
+    { index:tocIndexForChapter(2), anchor:'chapter-2', label:'Глава 2' },
+    { index:tocIndexForChapter(4), anchor:'chapter-4', label:'Глава 4' },
+    { index:tocIndexForVolume(2), anchor:'volume-2', label:'Том 2' },
+    { index:tocIndexForChapter(38), anchor:'chapter-38', label:'Глава 38' },
+    { index:tocIndexForChapter(407), anchor:'chapter-407', label:'Глава 407' },
+    { index:tocIndexForVolume(12), anchor:'volume-12', label:'Том 12' },
+    { index:tocIndexForChapter(374), anchor:'chapter-374', label:'Глава 374' },
+    { index:tocIndexForChapter(407), anchor:'chapter-407', label:'Глава 407' },
+    { index:tocIndexForChapter(3), anchor:'chapter-3', label:'Глава 3' },
+    { index:tocIndexForChapter(4), anchor:'chapter-4', label:'Глава 4' },
+    { index:tocIndexForVolume(1), anchor:'volume-1', label:'Том 1' },
+    { index:tocIndexForChapter(2), anchor:'chapter-2', label:'Глава 2' }
+  ];
+  for (const jump of chapterJumps) {
+    await page.click(`.toc-item:nth-child(${jump.index + 1})`);
+    await waitForLargeTarget(jump.anchor, jump.label);
   }
   await search('Уникальная цитата для закладки 407');
   await footer('Совпадение 1 из 1');
