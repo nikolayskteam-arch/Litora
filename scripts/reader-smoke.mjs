@@ -127,7 +127,7 @@ try {
   page.on('pageerror', err => { errors.push(err.message); console.error('Page error:', err.message); });
   page.on('console', msg => {
     if (msg.type() === 'error') console.error('Renderer:', msg.text().slice(0, 400));
-    else if (msg.text().startsWith('Litora: EPUB') || msg.text().startsWith('Litora: TOC')) console.log('Renderer:', msg.text().slice(0, 500));
+    else if (msg.text().startsWith('Litora: EPUB') || msg.text().startsWith('Litora: TOC')) console.log('Renderer:', msg.text().slice(0, 1200));
   });
   const external = [];
   page.on('request', request => { if (/^https?:/.test(request.url())) external.push(request.url()); });
@@ -324,18 +324,42 @@ try {
     throw new Error(`Unknown EPUB 2 test chapter: ${chapter}`);
   };
   const waitForLargeTarget = async (anchorId, expectedText) => {
-    await page.waitForFunction(({ anchorId, expectedText }) => {
-      const host = document.querySelector('.epub-container')?.getBoundingClientRect();
-      return host && [...document.querySelectorAll('#reader iframe')].some(frame => {
-        const anchor = frame.contentDocument?.getElementById(anchorId);
-        const title = anchor?.querySelector('.target-title');
-        const rect = title?.getBoundingClientRect();
-        const frameRect = frame.getBoundingClientRect();
-        const top = rect && frameRect.top + rect.top;
-        return title?.textContent?.trim() === expectedText && rect?.height > 0
-          && top >= host.top - 8 && top < host.bottom;
-      });
-    }, { anchorId, expectedText }, { timeout:15000 });
+    try {
+      await page.waitForFunction(({ anchorId, expectedText }) => {
+        const host = document.querySelector('.epub-container')?.getBoundingClientRect();
+        return host && [...document.querySelectorAll('#reader iframe')].some(frame => {
+          const anchor = frame.contentDocument?.getElementById(anchorId);
+          const title = anchor?.querySelector('.target-title');
+          const rect = title?.getBoundingClientRect();
+          const frameRect = frame.getBoundingClientRect();
+          const top = rect && frameRect.top + rect.top;
+          return title?.textContent?.trim() === expectedText && rect?.height > 0
+            && top >= host.top - 8 && top < host.bottom;
+        });
+      }, { anchorId, expectedText }, { timeout:15000 });
+    } catch (error) {
+      const snapshot = await page.evaluate(({ anchorId }) => ({
+        toast:document.getElementById('toast')?.textContent,
+        footer:document.getElementById('footer-status')?.textContent,
+        active:document.querySelector('.toc-item.active')?.dataset.tocIndex,
+        scrollTop:document.querySelector('.epub-container')?.scrollTop,
+        frames:[...document.querySelectorAll('#reader iframe')].map(frame => {
+          const anchor = frame.contentDocument?.getElementById(anchorId);
+          const title = anchor?.querySelector('.target-title');
+          const rect = title?.getBoundingClientRect();
+          return {
+            href:frame.contentWindow?.location?.href,
+            connected:frame.isConnected,
+            anchorFound:Boolean(anchor),
+            title:title?.textContent?.trim(),
+            titleHeight:rect?.height,
+            top:rect && frame.getBoundingClientRect().top + rect.top
+          };
+        })
+      }), { anchorId });
+      console.error('LARGE TARGET DIAGNOSTIC', JSON.stringify(snapshot));
+      throw error;
+    }
   };
   await page.evaluate(() => {
     window.__litoraOpenTimeline = [];
