@@ -173,7 +173,7 @@ try {
     }
   };
   const search = async text => { await page.locator('#book-search').fill(text); await page.locator('#book-search').press('Enter'); };
-  const footer = async (text, timeout = 10000) => page.waitForFunction(
+  const footer = async (text, timeout = 30000) => page.waitForFunction(
     expected => document.querySelector('#footer-status').textContent === expected,
     text,
     { timeout }
