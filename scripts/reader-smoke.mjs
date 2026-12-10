@@ -173,11 +173,29 @@ try {
     }
   };
   const search = async text => { await page.locator('#book-search').fill(text); await page.locator('#book-search').press('Enter'); };
-  const footer = async (text, timeout = 30000) => page.waitForFunction(
-    expected => document.querySelector('#footer-status').textContent === expected,
-    text,
-    { timeout }
-  );
+  const footer = async (text, timeout = 30000) => {
+    try {
+      await page.waitForFunction(
+        expected => document.querySelector('#footer-status').textContent === expected,
+        text,
+        { timeout }
+      );
+    } catch (error) {
+      const snapshot = await page.evaluate(() => ({
+        footer:document.querySelector('#footer-status')?.textContent,
+        toast:document.querySelector('#toast')?.textContent,
+        query:document.querySelector('#book-search')?.value,
+        tocActive:document.querySelector('.toc-item.active')?.dataset.tocIndex,
+        frames:[...document.querySelectorAll('#reader iframe')].map(frame => ({
+          title:frame.contentDocument?.title,
+          textLength:frame.contentDocument?.body?.innerText?.length || 0,
+          selection:frame.contentDocument?.getSelection()?.toString()?.slice(0,120) || ''
+        }))
+      }));
+      console.error('FOOTER DIAGNOSTIC', text, JSON.stringify(snapshot));
+      throw error;
+    }
+  };
   await page.waitForFunction(() => document.getElementById('toast').textContent === 'Открыта книга: txt');
   assert.equal(await page.locator('#progress-label').count(), 1, 'the footer must keep a single visible progress counter');
   assert.equal(await page.locator('#auto-scroll-toggle').isDisabled(), false);
