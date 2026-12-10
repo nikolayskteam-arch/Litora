@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeEpubPath, resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, createLatestTaskQueue, isEpubContinuousFlow, isEpubPaginatedFlow } from '../src/epub-navigation.js';
+import { normalizeEpubPath, resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, computeEpubSectionProgressTarget, createLatestTaskQueue, isEpubContinuousFlow, isEpubPaginatedFlow, isEpubTargetStartVisible } from '../src/epub-navigation.js';
 
 function makeBook({ navPath = 'nav/nav.xhtml', spine = ['Text/chapter-1.xhtml', 'Text/chapter-2.xhtml'] } = {}) {
   const root = 'OEBPS/';
@@ -118,7 +118,10 @@ test('serializes TOC navigation and drops stale queued clicks', async () => {
   });
 
   releaseFirst();
-  await Promise.all([first, stale, latest]);
+  const [firstResult, staleResult] = await Promise.all([first, stale]);
+  await latest;
+  assert.equal(firstResult, undefined);
+  assert.deepEqual(staleResult, { superseded:true });
   assert.deepEqual(calls, ['first-start', 'latest']);
 });
 
@@ -198,4 +201,35 @@ test('explicit rendition flow takes precedence over a stale manager pagination f
   assert.equal(isEpubContinuousFlow('', false), true);
   assert.equal(isEpubPaginatedFlow('', undefined), false);
   assert.equal(isEpubContinuousFlow('', undefined), false);
+});
+
+
+test('accepts a visible short final chapter when the continuous viewport is already at the end', () => {
+  assert.equal(isEpubTargetStartVisible({
+    targetTop:600, targetBottom:800, viewportHeight:800, atEnd:true
+  }), true);
+});
+
+test('does not accept a chapter start that is outside the visible viewport', () => {
+  assert.equal(isEpubTargetStartVisible({
+    targetTop:820, targetBottom:1020, viewportHeight:800, atEnd:true
+  }), false);
+  assert.equal(isEpubTargetStartVisible({
+    targetTop:600, targetBottom:800, viewportHeight:800, atEnd:false
+  }), false);
+});
+
+test('accepts an aligned chapter start without requiring the end position', () => {
+  assert.equal(isEpubTargetStartVisible({
+    targetTop:12, targetBottom:812, viewportHeight:800, atEnd:false
+  }), true);
+});
+
+test('computes a vertical seek fraction within a long single-spine section', () => {
+  assert.equal(computeEpubSectionProgressTarget({
+    progress:0.8, scrollHeight:10000, clientHeight:800
+  }), 7360);
+  assert.equal(computeEpubSectionProgressTarget({
+    progress:2, scrollHeight:100, clientHeight:800
+  }), 0);
 });

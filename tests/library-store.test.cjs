@@ -6,10 +6,10 @@ const path = require('node:path');
 const JSZip = require('jszip');
 const { createStore, chooseRoot } = require('../library-store.cjs');
 
-async function library(t) {
+async function library(t, options = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'litora-test-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const root = path.join(dir, 'LitoraData'), store = createStore(root);
+  const root = path.join(dir, 'LitoraData'), store = createStore(root, options);
   await store.init();
   const add = async (name, data = name) => {
     const source = path.join(dir, name);
@@ -166,4 +166,143 @@ test('detects corrupted stored bytes, refuses a corrupt backup, and repairs on d
   assert.equal(result.newCount, 0);
   assert.equal((await store.readBook(book.id)).bytes.toString(), 'trusted contents');
   assert.notEqual((await store.snapshot()).books[0].file, book.file);
+});
+
+
+test('import merges an older backup without losing local progress or bookmarks and keeps a durable snapshot', async t => {
+  const { dir, root, store, add } = await library(t);
+  const book = await add('reading.txt', 'same book bytes');
+  const old = await store.snapshot();
+  const oldBook = old.books.find(item => item.id === book.id);
+  Object.assign(oldBook, {
+    progress:0.25, lastRead:100, readingSeconds:60,
+    bookmarks:[{ id:'old-mark', quote:'Imported quote', note:'Imported note', createdAt:100 }]
+  });
+  await store.save(old);
+  const archive = path.join(dir, 'old-copy.zip');
+  await store.exportZip(archive);
+
+  const local = await store.snapshot();
+  const localBook = local.books.find(item => item.id === book.id);
+  Object.assign(localBook, {
+    progress:0.78, lastRead:200, readingSeconds:120,
+    bookmarks:[{ id:'local-mark', quote:'Local quote', note:'Local note', createdAt:200 }]
+  });
+  await store.save(local);
+
+  const preview = await store.inspectImportZip(archive);
+  assert.equal(preview.books, 1);
+  assert.deepEqual(preview.conflicts, ['reading.txt']);
+  const imported = await store.importZip(archive);
+  const merged = imported.books.find(item => item.id === book.id);
+  assert.equal(merged.progress, 0.78);
+  assert.equal(merged.lastRead, 200);
+  assert.equal(merged.readingSeconds, 120);
+  assert.deepEqual(new Set(merged.bookmarks.map(mark => mark.id)), new Set(['old-mark','local-mark']));
+  assert.ok(imported.snapshotPath);
+  await fs.access(imported.snapshotPath);
+
+  const snapshotZip = await JSZip.loadAsync(await fs.readFile(imported.snapshotPath));
+  const snapshotState = JSON.parse(await snapshotZip.file('library.json').async('string'));
+  assert.equal(snapshotState.books[0].progress, 0.78);
+  assert.equal(snapshotState.books[0].bookmarks.find(mark => mark.id === 'local-mark').note, 'Local note');
+
+  const next = await store.snapshot();
+  next.books[0].progress = 0.81;
+  await store.save(next);
+  await fs.access(imported.snapshotPath);
+});
+
+test('explicit replacement restores archive metadata but preserves the pre-import snapshot', async t => {
+  const { dir, store, add } = await library(t);
+  const book = await add('replace.txt', 'same bytes');
+  const old = await store.snapshot();
+  Object.assign(old.books[0], { progress:0.2, lastRead:100, bookmarks:[{ id:'archive-mark', quote:'old' }] });
+  await store.save(old);
+  const archive = path.join(dir, 'replace.zip');
+  await store.exportZip(archive);
+
+  const local = await store.snapshot();
+  Object.assign(local.books[0], { progress:0.9, lastRead:200, bookmarks:[{ id:'local-mark', quote:'new' }] });
+  await store.save(local);
+
+  const imported = await store.importZip(archive, { conflictStrategy:'replace' });
+  assert.equal(imported.books[0].progress, 0.2);
+  assert.deepEqual(imported.books[0].bookmarks.map(mark => mark.id), ['archive-mark']);
+  assert.ok(imported.snapshotPath);
+  const backup = await JSZip.loadAsync(await fs.readFile(imported.snapshotPath));
+  const before = JSON.parse(await backup.file('library.json').async('string'));
+  assert.equal(before.books.find(item => item.id === book.id).progress, 0.9);
+});
+
+test('counts repeated archive file references against the total extraction limit and rolls back', async t => {
+  const { dir, root, store } = await library(t, { maxExpanded:40 * 1024 });
+  const zip = new JSZip();
+  const bytes = 'x'.repeat(32 * 1024);
+  zip.file('library.json', JSON.stringify({
+    books:[
+      { id:'duplicate-a', name:'A.txt', file:'shared.txt', format:'txt' },
+      { id:'duplicate-b', name:'B.txt', file:'shared.txt', format:'txt' }
+    ]
+  }));
+  zip.file('books/shared.txt', bytes);
+  const archive = path.join(dir, 'repeated-reference.zip');
+  await fs.writeFile(archive, await zip.generateAsync({ type:'nodebuffer' }));
+  await assert.rejects(store.importZip(archive), /суммарный размер распаковки/);
+  assert.equal((await store.snapshot()).books.length, 0);
+  assert.deepEqual(await fs.readdir(path.join(root, 'books')), []);
+});
+
+test('rejects a malformed non-empty SHA-256 field instead of silently disabling verification', async t => {
+  const { dir, store } = await library(t);
+  const zip = new JSZip();
+  zip.file('library.json', JSON.stringify({
+    books:[{ id:'bad-hash', name:'bad.txt', file:'bad.txt', format:'txt', sha256:'broken' }]
+  }));
+  zip.file('books/bad.txt', 'tampered');
+  const archive = path.join(dir, 'bad-hash.zip');
+  await fs.writeFile(archive, await zip.generateAsync({ type:'nodebuffer' }));
+  await assert.rejects(store.importZip(archive), /Некорректная контрольная сумма/);
+});
+
+test('deduplicates identical bytes only when their display formats also match', async t => {
+  const { store, add } = await library(t);
+  const txt = await add('same.txt', 'identical bytes');
+  const md = await add('same.md', 'identical bytes');
+  assert.notEqual(txt.id, md.id);
+  assert.equal(txt.format, 'txt');
+  assert.equal(md.format, 'md');
+  assert.equal((await store.snapshot()).books.length, 2);
+});
+
+test('preserves oversized legacy bookmarks and rejects only newly added over-limit data', async t => {
+  const { root, store, add } = await library(t);
+  await add('legacy.txt');
+  const primary = path.join(root, 'library.json');
+  const raw = await store.snapshot();
+  raw.books[0].bookmarks = Array.from({ length:5001 }, (_, index) => ({
+    id:`legacy-${index}`, quote:index === 0 ? 'q'.repeat(12001) : 'legacy quote',
+    note:index === 0 ? 'n'.repeat(8001) : 'legacy note', createdAt:index
+  }));
+  await fs.writeFile(primary, JSON.stringify(raw));
+  const loaded = await store.snapshot();
+  assert.equal(loaded.books[0].bookmarks.length, 5001);
+  assert.equal(loaded.books[0].bookmarks[0].quote.length, 12001);
+  assert.equal(loaded.books[0].bookmarks[0].note.length, 8001);
+
+  loaded.books[0].progress = 0.4;
+  await store.save(loaded);
+  const saved = await store.snapshot();
+  assert.equal(saved.books[0].bookmarks.length, 5001);
+  assert.equal(saved.books[0].bookmarks[0].quote.length, 12001);
+  assert.equal(saved.books[0].bookmarks[0].note.length, 8001);
+
+  saved.books[0].bookmarks.push({ id:'new-mark', quote:'new quote', note:'' });
+  await assert.rejects(store.save(saved), /Лимит закладок/);
+  const tooLongQuote = await store.snapshot();
+  tooLongQuote.books[0].bookmarks = [{ id:'new-quote', quote:'q'.repeat(12001), note:'' }];
+  await assert.rejects(store.save(tooLongQuote), /Цитата не может быть длиннее/);
+  const tooLongNote = await store.snapshot();
+  tooLongNote.books[0].bookmarks = [{ id:'new-note', quote:'quote', note:'n'.repeat(8001) }];
+  await assert.rejects(store.save(tooLongNote), /Заметка не может быть длиннее/);
 });

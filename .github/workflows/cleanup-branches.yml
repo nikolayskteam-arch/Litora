@@ -70,7 +70,7 @@ jobs:
           }
 
           if [[ "$EVENT_NAME" == "push" ]]; then
-            closed_prs="$(gh api --paginate --slurp "repos/${REPOSITORY}/pulls?state=closed&per_page=100" | jq 'add')"
+            closed_prs="$(gh api --paginate --slurp "repos/${REPOSITORY}/pulls?state=closed&per_page=100" | jq 'add | map(select(.merged_at != null))')"
             while IFS= read -r pr; do
               branch="$(jq -r '.head.ref // ""' <<< "$pr")"
               expected_sha="$(jq -r '.head.sha // ""' <<< "$pr")"

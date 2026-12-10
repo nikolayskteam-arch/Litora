@@ -11,6 +11,9 @@ const { cleanBook, cleanSettings, SUPPORTED_FORMATS } = require('./storage-utils
 const MAX_BOOK = 1_500_000_000;
 const MAX_ARCHIVE = 2_000_000_000;
 const MAX_EXPANDED = 3_000_000_000;
+const MAX_BOOKMARKS = 5000;
+const MAX_BOOKMARK_QUOTE = 12000;
+const MAX_BOOKMARK_NOTE = 8000;
 const empty = () => ({ version: 1, books: [], settings: cleanSettings() });
 
 async function atomicWrite(file, write) {
@@ -27,6 +30,10 @@ function parseState(parsed) {
   if (!Array.isArray(parsed?.books)) throw new Error('В library.json отсутствует список книг');
   const ids = new Set();
   const books = parsed.books.map(entry => {
+    if (entry?.sha256 != null && entry.sha256 !== '' &&
+        (typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(entry.sha256))) {
+      throw new Error('Некорректная контрольная сумма книги в library.json');
+    }
     const book = cleanBook(entry);
     if (!book || !entry.file || book.file !== entry.file || ids.has(book.id)) {
       throw new Error('Некорректная или повторяющаяся запись книги в library.json');
@@ -95,7 +102,9 @@ function checkedBytes(limit, hash, entry) {
   });
 }
 
-function createStore(root) {
+function createStore(root, options = {}) {
+  const maxExpanded = Number.isSafeInteger(options.maxExpanded) && options.maxExpanded >= 0
+    ? options.maxExpanded : MAX_EXPANDED;
   const booksDir = path.join(root, 'books');
   const file = path.join(root, 'library.json');
   const backup = file + '.bak';
@@ -159,7 +168,7 @@ function createStore(root) {
         created.push(dest);
         await pipeline(createReadStream(source), checkedBytes(MAX_BOOK, hash), createWriteStream(dest, { flags: 'wx' }));
         const sha256 = hash.digest('hex');
-        let book = state.books.find(b => b.sha256 === sha256);
+        let book = state.books.find(b => b.sha256 === sha256 && b.format === format);
         if (book) {
           const existing = path.join(booksDir, book.file);
           const existingIsValid = await exists(existing) && await sha256File(existing) === sha256;
@@ -180,7 +189,7 @@ function createStore(root) {
     }
   }
 
-  async function exportZip(destination) {
+  async function exportZip(destination, options = {}) {
     const relative = path.relative(root, path.resolve(destination));
     if ([file, backup].some(p => path.relative(p, destination) === '') ||
         relative.split(path.sep)[0]?.toLowerCase() === 'books') {
@@ -193,17 +202,20 @@ function createStore(root) {
     // Open each source when JSZip consumes it, even for large libraries.
     for (const book of state.books) {
       const source = path.join(booksDir, book.file);
-      if (!await exists(source)) throw new Error('Не найден файл книги: ' + book.name);
+      if (!await exists(source)) {
+        if (options.verify !== false) throw new Error('Не найден файл книги: ' + book.name);
+        continue;
+      }
       const { size } = await fs.stat(source);
       total += size;
-      if (size > MAX_BOOK || total > MAX_EXPANDED) throw new Error('Библиотека превышает допустимый размер резервной копии');
+      if (size > MAX_BOOK || total > maxExpanded) throw new Error('Библиотека превышает допустимый размер резервной копии');
       const data = Readable.from((async function* () {
         const hash = crypto.createHash('sha256');
         for await (const chunk of createReadStream(source)) {
           hash.update(chunk);
           yield chunk;
         }
-        if (book.sha256 && hash.digest('hex') !== book.sha256) {
+        if (options.verify !== false && book.sha256 && hash.digest('hex') !== book.sha256) {
           throw new Error('Файл книги повреждён: ' + book.name);
         }
       })());
@@ -216,7 +228,7 @@ function createStore(root) {
     return true;
   }
 
-  async function importZip(source) {
+  async function loadImportArchive(source) {
     if ((await fs.stat(source)).size > MAX_ARCHIVE) throw new Error('Резервная копия слишком большая (лимит 2 ГБ)');
     const zip = await JSZip.loadAsync(await fs.readFile(source));
     let total = 0;
@@ -224,7 +236,7 @@ function createStore(root) {
       if (entry.dir) continue;
       const size = entry._data.uncompressedSize ?? 0;
       total += size;
-      if (!Number.isSafeInteger(size) || size < 0 || size > MAX_BOOK || total > MAX_EXPANDED) {
+      if (!Number.isSafeInteger(size) || size < 0 || size > MAX_BOOK || total > maxExpanded) {
         throw new Error('Резервная копия превышает допустимый размер распаковки');
       }
     }
@@ -232,49 +244,130 @@ function createStore(root) {
     if (!manifest) throw new Error('В архиве отсутствует library.json');
     const chunks = [];
     const manifestLimit = Math.min(manifest._data.uncompressedSize ?? 0, 256 * 1024 * 1024);
-    await pipeline(manifest.nodeStream(), checkedBytes(manifestLimit, null, manifest), async source => {
-      for await (const chunk of source) chunks.push(chunk);
+    await pipeline(manifest.nodeStream(), checkedBytes(manifestLimit, null, manifest), async sourceStream => {
+      for await (const chunk of sourceStream) chunks.push(chunk);
     });
     const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     const incoming = parseState(raw);
+    for (const book of incoming.books) {
+      if (!zip.file('books/' + book.file)) throw new Error('В резервной копии отсутствует книга: ' + book.name);
+    }
+    return { zip, raw, incoming };
+  }
+
+  async function inspectImportZip(source) {
+    const { incoming } = await loadImportArchive(source);
     const current = await read();
-    const merged = new Map(current.books.map(b => [b.id, b]));
+    const ids = new Set(current.books.map(book => book.id));
+    const conflicts = incoming.books.filter(book => ids.has(book.id)).map(book => book.name);
+    return { books: incoming.books.length, conflicts };
+  }
+
+  function mergeImportedBook(local, incoming, sameContent) {
+    const preferred = sameContent && (incoming.lastRead || 0) > (local.lastRead || 0) ? incoming : local;
+    const marks = new Map((incoming.bookmarks || []).map(mark => [mark.id, mark]));
+    for (const localMark of local.bookmarks || []) {
+      const importedMark = marks.get(localMark.id);
+      if (!importedMark) {
+        marks.set(localMark.id, localMark);
+        continue;
+      }
+      marks.set(localMark.id, {
+        ...importedMark,
+        ...localMark,
+        quote: localMark.quote || importedMark.quote,
+        note: localMark.note || importedMark.note,
+        prefix: localMark.prefix || importedMark.prefix,
+        suffix: localMark.suffix || importedMark.suffix,
+        cfi: localMark.cfi || importedMark.cfi,
+        chapterTitle: localMark.chapterTitle || importedMark.chapterTitle,
+        tag: localMark.tag || importedMark.tag
+      });
+    }
+    return {
+      ...incoming,
+      ...preferred,
+      file: local.file,
+      sha256: local.sha256,
+      bookmarks: [...marks.values()],
+      readingSeconds: Math.max(local.readingSeconds || 0, incoming.readingSeconds || 0),
+      lastRead: Math.max(local.lastRead || 0, incoming.lastRead || 0),
+      settings: { ...(incoming.settings || {}), ...(local.settings || {}) }
+    };
+  }
+
+  async function importZip(source, options = {}) {
+    const conflictStrategy = options?.conflictStrategy === 'replace' ? 'replace' : 'merge';
+    const { zip, raw, incoming } = await loadImportArchive(source);
+    const current = await read();
+    const currentIds = new Set(current.books.map(book => book.id));
+    const conflicts = incoming.books.filter(book => currentIds.has(book.id));
+    let snapshotPath = null;
+    if (conflicts.length) {
+      const snapshotsDir = path.join(root, 'backups');
+      await fs.mkdir(snapshotsDir, { recursive: true });
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      snapshotPath = path.join(snapshotsDir, `Litora-pre-import-${stamp}-${crypto.randomUUID().slice(0, 8)}.zip`);
+      await exportZip(snapshotPath, { verify:false });
+    }
+
+    const merged = new Map(current.books.map(book => [book.id, book]));
     const created = [];
+    let extractedTotal = 0;
     try {
-      for (const book of incoming.books) {
+      for (const incomingBook of incoming.books) {
+        const book = { ...incomingBook };
         const entry = zip.file('books/' + book.file);
-        if (!entry) throw new Error('В резервной копии отсутствует книга: ' + book.name);
-        // Keep old bytes intact until the new manifest has committed.
+        const entrySize = entry._data.uncompressedSize ?? 0;
+        extractedTotal += entrySize;
+        if (!Number.isSafeInteger(entrySize) || entrySize < 0 || entrySize > MAX_BOOK || extractedTotal > maxExpanded) {
+          throw new Error('Резервная копия превышает допустимый суммарный размер распаковки');
+        }
         const newName = crypto.randomUUID() + '.' + book.format;
         const destination = path.join(booksDir, newName);
         const hash = crypto.createHash('sha256');
         created.push(destination);
-        await pipeline(entry.nodeStream(), checkedBytes(entry._data.uncompressedSize ?? 0, hash, entry), createWriteStream(destination, { flags: 'wx' }));
+        await pipeline(entry.nodeStream(), checkedBytes(entrySize, hash, entry), createWriteStream(destination, { flags: 'wx' }));
         const digest = hash.digest('hex');
         if (book.sha256 && book.sha256.toLowerCase() !== digest) throw new Error('Контрольная сумма книги не совпала: ' + book.name);
         book.sha256 = digest;
+
         const old = merged.get(book.id);
-        // Verify local bytes as well: restoring a backup must repair damaged books.
-        let same = false;
-        if (old?.sha256 === digest && await exists(path.join(booksDir, old.file))) {
-          const localHash = crypto.createHash('sha256');
-          for await (const chunk of createReadStream(path.join(booksDir, old.file))) localHash.update(chunk);
-          same = localHash.digest('hex') === digest;
+        if (old && conflictStrategy === 'merge') {
+          const localPath = path.join(booksDir, old.file);
+          let localDigest = '';
+          let localValid = false;
+          if (old.sha256 && await exists(localPath)) {
+            localDigest = await sha256File(localPath);
+            localValid = localDigest === old.sha256;
+          }
+          if (localValid) {
+            await fs.unlink(destination);
+            book.file = old.file;
+            merged.set(book.id, mergeImportedBook(old, book, localDigest === digest));
+          } else {
+            book.file = newName;
+            merged.set(book.id, book);
+          }
+        } else {
+          book.file = newName;
+          merged.set(book.id, book);
         }
-        if (same) await fs.unlink(destination);
-        book.file = same ? old.file : newName;
-        merged.set(book.id, book);
       }
-      const state = { version: 1, books: [...merged.values()], settings: cleanSettings({ ...current.settings, ...raw.settings }) };
+
+      const state = {
+        version: 1,
+        books: [...merged.values()],
+        settings: conflictStrategy === 'replace' ? cleanSettings(raw.settings) : current.settings
+      };
       await write(state);
       generation++;
-      return { ...state, generation };
+      return { ...state, generation, conflicts: conflicts.length, snapshotPath };
     } catch (err) {
       await Promise.all(created.map(p => fs.rm(p, { force: true })));
       throw err;
     }
   }
-
   const operations = {
     async init() {
       await fs.mkdir(booksDir, { recursive: true });
@@ -288,13 +381,30 @@ function createStore(root) {
       const edits = new Map((payload.books || []).map(b => [b.id, b]));
       state.books = state.books.map(b => {
         const edit = edits.get(b.id);
-        return edit ? cleanBook({ ...edit, id: b.id, file: b.file, name: b.name, format: b.format, sha256: b.sha256 }) : b;
+        if (!edit) return b;
+        const cleaned = cleanBook({ ...edit, id: b.id, file: b.file, name: b.name, format: b.format, sha256: b.sha256 });
+        if (!cleaned) throw new Error('Некорректные данные книги');
+        const previousBookmarks = new Map((b.bookmarks || []).map(mark => [mark.id, mark]));
+        if (cleaned.bookmarks.length > MAX_BOOKMARKS &&
+            cleaned.bookmarks.some(mark => !previousBookmarks.has(mark.id))) {
+          throw new Error(`Лимит закладок — ${MAX_BOOKMARKS}. Удалите старую закладку перед добавлением новой.`);
+        }
+        for (const mark of cleaned.bookmarks) {
+          const previous = previousBookmarks.get(mark.id);
+          if (mark.quote.length > MAX_BOOKMARK_QUOTE && mark.quote !== previous?.quote) {
+            throw new Error(`Цитата не может быть длиннее ${MAX_BOOKMARK_QUOTE} символов.`);
+          }
+          if (mark.note.length > MAX_BOOKMARK_NOTE && mark.note !== previous?.note) {
+            throw new Error(`Заметка не может быть длиннее ${MAX_BOOKMARK_NOTE} символов.`);
+          }
+        }
+        return cleaned;
       });
       state.settings = cleanSettings({ ...state.settings, ...payload.settings });
       await write(state);
       return true;
     },
-    addFiles, exportZip, importZip,
+    addFiles, exportZip, inspectImportZip, importZip,
     async readBook(id) {
       const book = (await read()).books.find(b => b.id === id);
       if (!book) throw new Error('Книга не найдена в библиотеке');

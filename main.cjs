@@ -5,7 +5,7 @@ const { createStore, chooseRoot } = require('./library-store.cjs');
 const { SUPPORTED_FORMATS } = require('./storage-utils.cjs');
 
 let mainWindow, dataRoot, store;
-let rendererReady = false, closing = false, closeApproved = false;
+let rendererReady = false, closing = false, closeApproved = false, closeTimer = null;
 async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -28,12 +28,37 @@ async function createWindow() {
   rendererReady = false;
   closing = false;
   closeApproved = false;
+  clearTimeout(closeTimer);
+  closeTimer = null;
   mainWindow.on('close', event => {
     if (!rendererReady || closeApproved || mainWindow.webContents.isCrashed()) return;
     event.preventDefault();
     if (!closing) {
       closing = true;
       mainWindow.webContents.send('menu-action', 'prepare-close');
+      closeTimer = setTimeout(() => {
+        closeTimer = null;
+        if (!closing || closeApproved || !mainWindow || mainWindow.isDestroyed()) return;
+        void dialog.showMessageBox(mainWindow, {
+          type:'warning',
+          message:'Litora не ответила на запрос сохранения.',
+          detail:'Можно подождать ещё или закрыть приложение без сохранения последних изменений.',
+          buttons:['Подождать','Выйти без сохранения'],
+          defaultId:0,
+          cancelId:0
+        }).then(result => {
+          if (!closing || closeApproved || !mainWindow || mainWindow.isDestroyed()) return;
+          if (result.response === 1) {
+            closeApproved = true;
+            mainWindow.close();
+          } else {
+            closing = false;
+          }
+        }).catch(error => {
+          console.error('Close timeout dialog failed', error);
+          closing = false;
+        });
+      }, 15000);
     }
   });
   mainWindow.once('ready-to-show', () => mainWindow.show());
@@ -64,7 +89,7 @@ async function createWindow() {
   } else {
     await mainWindow.loadFile(path.join(__dirname, 'dist', 'index.html'));
   }
-  mainWindow.on('closed', () => { mainWindow = null; });
+  mainWindow.on('closed', () => { clearTimeout(closeTimer); closeTimer = null; mainWindow = null; });
 }
 function sendMenuAction(action) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('menu-action', action);
@@ -131,6 +156,8 @@ async function start() {
   handle('app:renderer-ready', () => { rendererReady = true; });
   handle('app:close-ready', async error => {
     if (!closing) return;
+    clearTimeout(closeTimer);
+    closeTimer = null;
     if (error) {
       const result = await dialog.showMessageBox(mainWindow, {
         type: 'error', message: 'Не удалось сохранить библиотеку', detail: String(error),
@@ -164,7 +191,23 @@ async function start() {
       title: 'Импорт библиотеки Litora', properties: ['openFile'],
       filters: [{ name: 'Архив Litora', extensions: ['zip'] }]
     });
-    return !result.canceled && result.filePaths[0] && store.importZip(result.filePaths[0]);
+    if (result.canceled || !result.filePaths[0]) return null;
+    const source = result.filePaths[0];
+    const preview = await store.inspectImportZip(source);
+    let conflictStrategy = 'merge';
+    if (preview.conflicts.length) {
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type:'warning',
+        message:`В архиве ${preview.books} книг. Совпадающих с текущей библиотекой: ${preview.conflicts.length}.`,
+        detail:'«Объединить» сохранит локальный прогресс и заметки, добавит новые закладки и оставит текущие файлы книг. «Заменить» восстановит записи из архива. Перед импортом будет создан отдельный ZIP-снимок текущей библиотеки в LitoraData/backups.',
+        buttons:['Объединить и сохранить локальные данные','Заменить записи данными архива','Отмена'],
+        defaultId:0,
+        cancelId:2
+      });
+      if (choice.response === 2) return null;
+      conflictStrategy = choice.response === 1 ? 'replace' : 'merge';
+    }
+    return store.importZip(source, { conflictStrategy });
   });
   handle('app:show-data-folder', async () => {
     const error = await shell.openPath(dataRoot);
