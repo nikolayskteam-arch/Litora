@@ -254,6 +254,11 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('.toc-item').length === 419);
   await page.click('.toc-item:nth-child(5)');
   await page.waitForFunction(() => document.querySelector('.toc-item.active')?.dataset.tocIndex === '4');
+  // Chapter 4 shares the second spine document: its whole-book progress is
+  // positive but below 0.5%, so the integer percentage label correctly rounds
+  // it to 0%. Navigate deeper before asserting a visible non-zero percentage.
+  await page.click('.toc-item:nth-child(40)');
+  await page.waitForFunction(() => document.querySelector('.toc-item.active')?.dataset.tocIndex === '39');
   await page.waitForFunction(() => Number.parseInt(document.querySelector('#progress-label').textContent, 10) > 0, null, { timeout:5000 });
   const tocSnapshots = await page.evaluate(() => {
     window.__litoraTocObserver?.disconnect();
