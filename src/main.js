@@ -1425,6 +1425,82 @@ function clearEpubManagerTrim(manager) {
   }
 }
 
+const epubManagerCleanupGuards = new WeakMap();
+
+function protectEpubSectionFromManagerCleanup(manager, section) {
+  if (!manager || !section || typeof manager.update !== 'function') return () => {};
+
+  let guard = epubManagerCleanupGuards.get(manager);
+  if (!guard) {
+    const originalUpdate = manager.update;
+    const originalErase = manager.erase;
+    const protectedSections = new Map();
+
+    const wrappedUpdate = function (...args) {
+      const views = this.views;
+      if (!views || typeof views.all !== 'function' || !protectedSections.size) {
+        return originalUpdate.apply(this, args);
+      }
+
+      // update() synchronously snapshots views.all() and may enqueue
+      // view.destroy() for entries it considers offscreen. Exclude the active
+      // target only for that synchronous pass; keep the manager's real view
+      // collection intact for navigation and rendering code.
+      const hadOwnAll = Object.prototype.hasOwnProperty.call(views, 'all');
+      const originalAll = views.all;
+      const snapshot = originalAll.call(views);
+      const filtered = snapshot.filter(view => !protectedSections.has(view?.section?.index));
+      if (filtered.length === snapshot.length) {
+        return originalUpdate.apply(this, args);
+      }
+
+      views.all = () => filtered;
+      try {
+        return originalUpdate.apply(this, args);
+      } finally {
+        if (hadOwnAll) views.all = originalAll;
+        else delete views.all;
+      }
+    };
+
+    const wrappedErase = function (view, ...args) {
+      if (protectedSections.has(view?.section?.index)) {
+        console.debug('Litora: skipped trimming the active EPUB target view', {
+          section: view.section?.href,
+          sectionIndex: view.section?.index
+        });
+        return;
+      }
+      return typeof originalErase === 'function'
+        ? originalErase.call(this, view, ...args)
+        : undefined;
+    };
+
+    manager.update = wrappedUpdate;
+    if (typeof originalErase === 'function') manager.erase = wrappedErase;
+    guard = { originalUpdate, originalErase, wrappedUpdate, wrappedErase, protectedSections };
+    epubManagerCleanupGuards.set(manager, guard);
+  }
+
+  const sectionIndex = section.index;
+  guard.protectedSections.set(sectionIndex, (guard.protectedSections.get(sectionIndex) || 0) + 1);
+  let released = false;
+
+  return () => {
+    if (released) return;
+    released = true;
+    const count = guard.protectedSections.get(sectionIndex) || 0;
+    if (count <= 1) guard.protectedSections.delete(sectionIndex);
+    else guard.protectedSections.set(sectionIndex, count - 1);
+
+    if (guard.protectedSections.size === 0) {
+      if (manager.update === guard.wrappedUpdate) manager.update = guard.originalUpdate;
+      if (manager.erase === guard.wrappedErase) manager.erase = guard.originalErase;
+      epubManagerCleanupGuards.delete(manager);
+    }
+  };
+}
+
 async function waitForEpubSectionView(manager, section, isCurrent, timeout = 12000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
@@ -1583,6 +1659,11 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   // view to its beginning before applying a fragment. Reusing that path is
   // the visible "chapter start -> requested anchor" jump. If the view exists,
   // keep it in place and scroll directly to the target anchor.
+  // ContinuousViewManager.update() queues destroy() for offscreen views while
+  // a new iframe may still be rendering. Keep the requested section out of
+  // those cleanup passes until its anchor has been positioned.
+  const releaseTargetViewGuard = protectEpubSectionFromManagerCleanup(manager, section);
+  try {
   const target = fragment ? `${section.href}#${fragment}` : section.href;
   const ensureTargetView = async () => {
     // Drain queued continuous-manager work before inspecting a cached view.
@@ -1776,6 +1857,10 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   }
 
   throw new Error(`Не удалось перейти к якорю #${fragment} в ${section.href}`);
+  } finally {
+    clearEpubManagerTrim(manager);
+    releaseTargetViewGuard();
+  }
 }
 
 async function scrollEpubAnchor(manager, view, anchor, isCurrent = () => true) {
