@@ -2,43 +2,36 @@
  * epub.js renders each spine section in a separate iframe. Wheel events do not
  * reliably bubble out of nested browsing contexts, so the parent continuous
  * manager never receives the user's wheel input when the pointer is over text.
- * Forward wheel deltas from each rendered iframe to the manager's scrollport.
+ * Forward wheel deltas from each rendered iframe to the manager scroll container.
  */
 const attachedDocuments = new WeakMap();
 
-export function attachEpubWheelForwarding(rendition, view) {
+export function attachEpubWheelForwarding(rendition, view, getSettings = () => ({}), onUserScroll = () => {}) {
   const doc = view?.contents?.document || view?.iframe?.contentDocument;
   if (!doc || typeof doc.addEventListener !== 'function') return false;
   if (attachedDocuments.has(doc)) return true;
-
   const handler = event => {
     if (event.ctrlKey) return;
     const manager = rendition?.manager;
     const container = manager?.container;
     if (!container) return;
-
     const horizontal = Boolean(manager.isPaginated && manager.settings?.axis === 'horizontal');
-    const unit = event.deltaMode === 1
-      ? 16
-      : event.deltaMode === 2
-        ? Math.max(1, horizontal ? container.clientWidth : container.clientHeight)
-        : 1;
-
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2
+      ? Math.max(1, horizontal ? container.clientWidth : container.clientHeight) : 1;
     const dx = (Number(event.deltaX) || 0) * unit;
     const dy = (Number(event.deltaY) || 0) * unit;
     if (dx === 0 && dy === 0) return;
-
+    onUserScroll?.();
+    const settings = getSettings?.() || {};
+    const requestedSpeed = Number(settings.scrollSpeed);
+    const speed = Number.isFinite(requestedSpeed) ? Math.max(.25, Math.min(3, requestedSpeed)) : 1;
     event.preventDefault?.();
-
     if (horizontal) {
       const delta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
-      container.scrollBy({ left: delta, behavior: 'auto' });
-    } else {
-      container.scrollBy({ left: dx, top: dy, behavior: 'auto' });
-    }
+      container.scrollBy({ left:delta * speed, behavior:'auto' });
+    } else container.scrollBy({ left:dx * speed, top:dy * speed, behavior:'auto' });
   };
-
-  doc.addEventListener('wheel', handler, { passive: false });
+  doc.addEventListener('wheel', handler, { passive:false });
   attachedDocuments.set(doc, handler);
   return true;
 }

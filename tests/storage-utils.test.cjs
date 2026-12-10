@@ -6,7 +6,8 @@ const id = 'a4d5e6f7-1234-4567-8910-abcdefabcdef';
 
 test('settings are whitelisted and clamped', () => {
   assert.deepEqual(cleanSettings({ theme:'bad', fontFamily:'url(javascript:1)', fontSize:999, lineHeight:0, textWidth:1, readingMode:'unknown' }), {
-    theme:'dark', fontFamily:'Georgia', fontSize:34, lineHeight:1.2, textWidth:520, readingMode:'continuous'
+    theme:'dark', fontFamily:'Georgia', fontSize:34, lineHeight:1.2, textWidth:520, readingMode:'continuous',
+    scrollSpeed:1, smoothScrolling:true, autoScrollSpeed:60
   });
 });
 
@@ -39,4 +40,21 @@ test('null bookmark offsets stay null and numeric data is clamped', () => {
 
 test('per-book settings remain partial and do not overwrite global preferences', () => {
   assert.deepEqual(cleanBookSettings({ fontSize:24 }), { fontSize:24 });
+});
+
+test('reader control preferences are sanitized and retained in global settings', () => {
+  assert.deepEqual(cleanSettings({ scrollSpeed:1.5, smoothScrolling:false, autoScrollSpeed:120 }), {
+    theme:'dark', fontFamily:'Georgia', fontSize:19, lineHeight:1.8, textWidth:820, readingMode:'continuous',
+    scrollSpeed:1.5, smoothScrolling:false, autoScrollSpeed:120
+  });
+  assert.deepEqual(cleanSettings({ scrollSpeed:3, smoothScrolling:'false', autoScrollSpeed:999 }), {
+    theme:'dark', fontFamily:'Georgia', fontSize:19, lineHeight:1.8, textWidth:820, readingMode:'continuous',
+    scrollSpeed:1, smoothScrolling:true, autoScrollSpeed:240
+  });
+});
+
+test('per-book reader control preferences remain partial and preserve false values', () => {
+  assert.deepEqual(cleanBookSettings({
+    fontSize:24, scrollSpeed:1.5, smoothScrolling:false, autoScrollSpeed:120
+  }), { fontSize:24, scrollSpeed:1.5, smoothScrolling:false, autoScrollSpeed:120 });
 });

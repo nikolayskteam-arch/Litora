@@ -1,3 +1,11 @@
+## 1.10.0 — EPUB progress and reader controls
+- Fixed EPUB progress staying at 0% while epub.js builds its CFI location map: the existing single progress indicator now uses a spine/page estimate immediately and switches to exact CFI progress when indexing completes.
+- Added configurable wheel speed, smooth keyboard transitions, adjustable automatic scrolling, and Home/End, PageUp/PageDown, Space and arrow-key navigation.
+- Made the existing progress bar seekable by click, drag and keyboard, without adding any second counter.
+- Kept the footer layout unchanged: one progress percentage, one progress bar and one reading-time display.
+- Added unit and Chromium regression coverage for early EPUB progress, settings, keyboard controls and automatic scrolling.
+- Persisted and validated wheel speed, smooth-scrolling and auto-scroll preferences globally and per book; corrected the near-start progress-seek smoke assertion.
+
 ## 1.0.9 — EPUB 2 navigation and bookmark reliability
 - Unified chapter, bookmark, saved-position and search navigation through one latest-request queue so overlapping jumps cannot race each other.
 - Restores EPUB CFI bookmarks only after the target spine view and iframe are actually ready; waits for stable text layout and verifies the selected range is visible before returning.

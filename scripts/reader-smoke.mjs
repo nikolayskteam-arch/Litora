@@ -173,15 +173,56 @@ try {
     }
   };
   const search = async text => { await page.locator('#book-search').fill(text); await page.locator('#book-search').press('Enter'); };
-  const footer = async text => page.waitForFunction(text => document.querySelector('#footer-status').textContent === text, text);
+  const footer = async (text, timeout = 10000) => page.waitForFunction(
+    expected => document.querySelector('#footer-status').textContent === expected,
+    text,
+    { timeout }
+  );
   await page.waitForFunction(() => document.getElementById('toast').textContent === 'Открыта книга: txt');
+  assert.equal(await page.locator('#progress-label').count(), 1, 'the footer must keep a single visible progress counter');
+  assert.equal(await page.locator('#auto-scroll-toggle').isDisabled(), false);
   assert.equal(await page.locator('body').getAttribute('data-theme'), 'sepia');
   assert.ok(await page.locator('#reader-viewport').evaluate(v => Math.abs(v.scrollTop/(v.scrollHeight-v.clientHeight) - .5) < .02));
   await page.click('#open-settings'); await page.selectOption('#setting-theme','light');
   await page.click('#settings-modal .secondary-button'); await page.click('#open-settings');
   assert.equal(await page.locator('#setting-theme').inputValue(), 'sepia');
   await page.click('#settings-modal .secondary-button');
-  console.log('PASS TXT, per-book appearance, cancelled changes and restoring progress');
+  await page.click('#open-settings');
+  await page.selectOption('#setting-scroll-speed', '1.5');
+  await page.uncheck('#setting-smooth-scroll');
+  await page.locator('#setting-auto-scroll-speed').evaluate(el => { el.value = '120'; el.dispatchEvent(new Event('input', { bubbles:true })); });
+  await page.click('#settings-save');
+  await page.click('#open-settings');
+  assert.equal(await page.locator('#setting-scroll-speed').inputValue(), '1.5');
+  assert.equal(await page.locator('#setting-smooth-scroll').isChecked(), false);
+  assert.equal(await page.locator('#setting-auto-scroll-speed').inputValue(), '120');
+  await page.click('#settings-modal .secondary-button');
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => document.querySelector('#reader-viewport').scrollTop > 0);
+  await page.keyboard.press('Home');
+  await page.waitForFunction(() => {
+    const viewport = document.querySelector('#reader-viewport');
+    const maximum = viewport.scrollHeight - viewport.clientHeight;
+    return maximum <= 0 || viewport.scrollTop / maximum < .02;
+  });
+  const seekBox = await page.locator('#progress-track').boundingBox();
+  await page.locator('#progress-track').click({ position:{ x:seekBox.width - 1, y:seekBox.height / 2 } });
+  await page.waitForFunction(() => {
+    const viewport = document.querySelector('#reader-viewport');
+    const maximum = viewport.scrollHeight - viewport.clientHeight;
+    return maximum > 0 && viewport.scrollTop / maximum > .98;
+  });
+  await page.locator('#progress-track').click({ position:{ x:1, y:seekBox.height / 2 } });
+  await page.waitForFunction(() => {
+    const viewport = document.querySelector('#reader-viewport');
+    const maximum = viewport.scrollHeight - viewport.clientHeight;
+    return maximum <= 0 || viewport.scrollTop / maximum < .02;
+  });
+  const autoStart = await page.locator('#reader-viewport').evaluate(element => element.scrollTop);
+  await page.click('#auto-scroll-toggle');
+  await page.waitForFunction(before => document.querySelector('#reader-viewport').scrollTop > before + 1, autoStart);
+  await page.click('#auto-scroll-toggle');
+  console.log('PASS TXT, keyboard navigation, scroll settings and auto-scroll');
 
   await opened('html');
   assert.equal(await page.locator('body').getAttribute('data-theme'), 'dark');
@@ -215,6 +256,14 @@ try {
     { timeout:30000 }
   );
   await page.waitForFunction(() => document.querySelectorAll('.toc-item').length === 419);
+  await page.click('.toc-item:nth-child(5)');
+  await page.waitForFunction(() => document.querySelector('.toc-item.active')?.dataset.tocIndex === '4');
+  // Chapter 4 shares the second spine document: its whole-book progress is
+  // positive but below 0.5%, so the integer percentage label correctly rounds
+  // it to 0%. Navigate deeper before asserting a visible non-zero percentage.
+  await page.click('.toc-item:nth-child(40)');
+  await page.waitForFunction(() => document.querySelector('.toc-item.active')?.dataset.tocIndex === '39');
+  await page.waitForFunction(() => Number.parseInt(document.querySelector('#progress-label').textContent, 10) > 0, null, { timeout:5000 });
   const tocSnapshots = await page.evaluate(() => {
     window.__litoraTocObserver?.disconnect();
     return window.__litoraTocSnapshots;
@@ -479,9 +528,12 @@ try {
 
     await page.click(`.toc-item:nth-child(${jump.index + 1})`);
     await waitForLargeTarget(jump.anchor, jump.label);
+    // The target can become visible before epub.js finishes its manager queue
+    // and Litora commits the active TOC index on very large books.
     await page.waitForFunction(index =>
       document.querySelector('.toc-item.active')?.dataset.tocIndex === String(index),
-      jump.index
+      jump.index,
+      { timeout:30000 }
     );
 
     if (jump.label === 'Глава 4') {
@@ -506,7 +558,8 @@ try {
     }
   }
   await search('Уникальная цитата для закладки 407');
-  await footer('Совпадение 1 из 1');
+  // The EPUB 2 stress fixture has 407 spine sections; full-book indexing is intentionally exhaustive.
+  await footer('Совпадение 1 из 1', 60000);
   await page.waitForFunction(() => [...document.querySelectorAll('#reader iframe')].some(frame =>
     frame.contentDocument?.getSelection()?.toString().includes('Уникальная цитата для закладки 407')));
   await page.click('#selection-save');

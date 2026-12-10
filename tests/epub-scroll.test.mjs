@@ -48,6 +48,14 @@ test('converts line and page wheel units', () => {
   ]);
 });
 
+test('applies the configured scroll speed and pauses automatic scrolling on user input', () => {
+  const f = fixture();
+  attachEpubWheelForwarding(f.rendition, f.view, () => ({ scrollSpeed:1.5 }), () => { f.userScrolled = true; });
+  f.listeners.get('wheel').handler({ deltaX:0, deltaY:80, deltaMode:0, preventDefault() {} });
+  assert.deepEqual(f.calls, [{ left:0, top:120, behavior:'auto' }]);
+  assert.equal(f.userScrolled, true);
+});
+
 test('does not attach duplicate handlers and can detach', () => {
   const f = fixture();
   assert.equal(attachEpubWheelForwarding(f.rendition, f.view), true);
