@@ -1600,14 +1600,26 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
       }
     }
     if (!anchor) throw new Error(`В главе ${section.href} не найден якорь #${fragment}`);
-    const stable = await waitForEpubAnchorLayout(view, anchor, isCurrent);
-    if (!isCurrent()) return false;
-    if (!stable || !isEpubSectionViewAttached(view) || anchor.isConnected === false) {
+    const settleSectionHeight = async () => {
+      // epub.js measures and expands the iframe after its contents resize.
+      // A deep NCX anchor can exist before that expansion reaches the
+      // continuous manager's scrollHeight. Scrolling earlier makes the
+      // manager clamp at the old end of the section.
+      const stable = await waitForEpubAnchorLayout(view, anchor, isCurrent);
+      if (!isCurrent() || !stable) return false;
+      if (typeof view.expand === 'function') view.expand();
+      await waitForEpubLayout();
+      if (!isCurrent()) return false;
+      await waitForEpubManagerQueue(manager, isCurrent);
+      return isCurrent() && isEpubSectionViewAttached(view) && anchor?.isConnected !== false;
+    };
+    if (!await settleSectionHeight()) {
+      if (!isCurrent()) return false;
       view = await ensureTargetView();
       if (!view || !isCurrent()) return false;
       anchor = findEpubAnchor(view.iframe?.contentDocument || view.contents?.document, fragment);
       if (!anchor) throw new Error(`В главе ${section.href} не найден якорь #${fragment}`);
-      await waitForEpubAnchorLayout(view, anchor, isCurrent);
+      if (!await settleSectionHeight()) return false;
     }
     return isCurrent();
   };
