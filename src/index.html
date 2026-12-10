@@ -59,6 +59,7 @@
           <span class="tool-divider"></span>
           <button class="tool-button text-tool" id="font-down" title="Уменьшить шрифт" disabled>А−</button>
           <button class="tool-button text-tool" id="font-up" title="Увеличить шрифт" disabled>А＋</button>
+          <button class="tool-button auto-scroll-button" id="auto-scroll-toggle" title="Запустить автопрокрутку" aria-label="Запустить автопрокрутку" aria-pressed="false" disabled>⇣</button>
           <button class="tool-button" id="theme-cycle" title="Сменить тему">◐</button>
           <button class="tool-button" id="open-settings" title="Настройки чтения">⚙</button>
           <button class="tool-button" id="fullscreen" title="Полноэкранный режим">⛶</button>
@@ -85,7 +86,7 @@
       </section>
 
       <footer class="reader-footer">
-        <div class="footer-left"><span class="footer-format" id="footer-format">LITORA 1.0.9</span><span id="footer-status">Готова к чтению</span></div>
+        <div class="footer-left"><span class="footer-format" id="footer-format">LITORA 1.10.0</span><span id="footer-status">Готова к чтению</span></div>
         <div class="progress-group">
           <span id="progress-label">0%</span>
           <div class="progress-track"><div class="progress-value" id="progress-value"></div></div>
@@ -129,6 +130,9 @@
         <label class="setting-control range-control"><span>Межстрочный интервал <b id="setting-line-value">1.8</b></span><input id="setting-line" type="range" min="1.2" max="2.4" step="0.05" value="1.8"></label>
         <label class="setting-control range-control"><span>Ширина текста <b id="setting-width-value">820 px</b></span><input id="setting-width" type="range" min="520" max="1200" step="20" value="820"></label>
         <label class="setting-control"><span>Режим чтения</span><select id="setting-mode"><option value="continuous">Непрерывная прокрутка</option><option value="pages">Страницы</option></select></label>
+        <label class="setting-control"><span>Скорость прокрутки</span><select id="setting-scroll-speed"><option value="0.75">Медленно · 0,75×</option><option value="1">Обычно · 1×</option><option value="1.5">Быстро · 1,5×</option><option value="2">Очень быстро · 2×</option></select></label>
+        <label class="setting-control setting-check"><span>Плавные переходы</span><input id="setting-smooth-scroll" type="checkbox" checked></label>
+        <label class="setting-control range-control"><span>Скорость автопрокрутки <b id="setting-auto-scroll-speed-value">60 px/с</b></span><input id="setting-auto-scroll-speed" type="range" min="20" max="240" step="10" value="60"></label>
       </div>
       <div class="modal-actions"><button class="secondary-button" value="cancel">Отмена</button><button class="primary-button" id="settings-save" value="save">Применить <span>→</span></button></div>
     </form>
@@ -136,9 +140,9 @@
 
   <dialog class="modal" id="about-modal">
     <form method="dialog">
-      <div class="modal-head"><div><div class="modal-kicker">PERSONAL LIBRARY & READING STUDIO</div><h2>Litora 1.0.9</h2></div><button class="modal-x" value="close">×</button></div>
+      <div class="modal-head"><div><div class="modal-kicker">PERSONAL LIBRARY & READING STUDIO</div><h2>Litora 1.10.0</h2></div><button class="modal-x" value="close">×</button></div>
       <p class="about-copy">Твоя библиотека. Твои правила чтения. Litora хранит книги, прогресс, закладки и заметки, чтобы ты мог продолжать чтение с того места, где остановился.</p>
-      <div class="about-meta"><span>Версия <b id="about-version">1.0.9</b></span></div>
+      <div class="about-meta"><span>Версия <b id="about-version">1.10.0</b></span></div>
       <div class="modal-actions"><button class="primary-button" value="close">Понятно</button></div>
     </form>
   </dialog>

@@ -175,13 +175,33 @@ try {
   const search = async text => { await page.locator('#book-search').fill(text); await page.locator('#book-search').press('Enter'); };
   const footer = async text => page.waitForFunction(text => document.querySelector('#footer-status').textContent === text, text);
   await page.waitForFunction(() => document.getElementById('toast').textContent === 'Открыта книга: txt');
+  assert.equal(await page.locator('#progress-label').count(), 1, 'the footer must keep a single visible progress counter');
+  assert.equal(await page.locator('#auto-scroll-toggle').isDisabled(), false);
   assert.equal(await page.locator('body').getAttribute('data-theme'), 'sepia');
   assert.ok(await page.locator('#reader-viewport').evaluate(v => Math.abs(v.scrollTop/(v.scrollHeight-v.clientHeight) - .5) < .02));
   await page.click('#open-settings'); await page.selectOption('#setting-theme','light');
   await page.click('#settings-modal .secondary-button'); await page.click('#open-settings');
   assert.equal(await page.locator('#setting-theme').inputValue(), 'sepia');
   await page.click('#settings-modal .secondary-button');
-  console.log('PASS TXT, per-book appearance, cancelled changes and restoring progress');
+  await page.click('#open-settings');
+  await page.selectOption('#setting-scroll-speed', '1.5');
+  await page.uncheck('#setting-smooth-scroll');
+  await page.locator('#setting-auto-scroll-speed').evaluate(el => { el.value = '120'; el.dispatchEvent(new Event('input', { bubbles:true })); });
+  await page.click('#settings-save');
+  await page.click('#open-settings');
+  assert.equal(await page.locator('#setting-scroll-speed').inputValue(), '1.5');
+  assert.equal(await page.locator('#setting-smooth-scroll').isChecked(), false);
+  assert.equal(await page.locator('#setting-auto-scroll-speed').inputValue(), '120');
+  await page.click('#settings-modal .secondary-button');
+  await page.keyboard.press('PageDown');
+  await page.waitForFunction(() => document.querySelector('#reader-viewport').scrollTop > 0);
+  await page.keyboard.press('Home');
+  await page.waitForFunction(() => document.querySelector('#reader-viewport').scrollTop < 2);
+  const autoStart = await page.locator('#reader-viewport').evaluate(element => element.scrollTop);
+  await page.click('#auto-scroll-toggle');
+  await page.waitForFunction(before => document.querySelector('#reader-viewport').scrollTop > before + 1, autoStart);
+  await page.click('#auto-scroll-toggle');
+  console.log('PASS TXT, keyboard navigation, scroll settings and auto-scroll');
 
   await opened('html');
   assert.equal(await page.locator('body').getAttribute('data-theme'), 'dark');
@@ -215,6 +235,11 @@ try {
     { timeout:30000 }
   );
   await page.waitForFunction(() => document.querySelectorAll('.toc-item').length === 419);
+  await page.evaluate(() => {
+    const container = document.querySelector('.epub-container');
+    container.scrollBy({ top:Math.max(180, container.clientHeight * 1.25), behavior:'instant' });
+  });
+  await page.waitForFunction(() => Number.parseInt(document.querySelector('#progress-label').textContent, 10) > 0, null, { timeout:5000 });
   const tocSnapshots = await page.evaluate(() => {
     window.__litoraTocObserver?.disconnect();
     return window.__litoraTocSnapshots;
