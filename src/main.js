@@ -209,6 +209,8 @@ function renderSidePanel() {
 function resetReader() {
   state.epubNavigationQueue?.invalidate?.();
   state.epubNavigationQueue = createLatestTaskQueue();
+  state.tocNavigationSequence += 1;
+  state.pendingTocNavigation = null;
   state.ready = false;
   state.searchSequence++;
   state.searchQuery = '';
