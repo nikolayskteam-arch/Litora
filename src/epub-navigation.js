@@ -122,6 +122,52 @@ export function resolveEpubTocTarget(book, href, currentHref = '') {
   return null;
 }
 
+
+function epubHrefLabel(href, index) {
+  let label = String(href || '').split(/[?#]/, 1)[0].split('/').pop() || `Раздел ${index + 1}`;
+  try { label = decodeURIComponent(label); } catch {}
+  return label.replace(/\\.(xhtml?|html?)$/i, '').replace(/[_-]+/g, ' ');
+}
+
+/** Flatten EPUB 2 NCX / EPUB 3 NAV hierarchy without dropping nested entries. */
+export function flattenEpubToc(items, depth = 0, output = []) {
+  for (const item of items || []) {
+    const children = Array.isArray(item?.subitems)
+      ? item.subitems
+      : Array.isArray(item?.children) ? item.children : [];
+    output.push({
+      label: `${'　'.repeat(Math.min(depth, 3))}${item?.label || item?.title || 'Раздел'}`,
+      href: item?.href || item?.url || '',
+      id: item?.id || '',
+      subitems: children
+    });
+    if (children.length) flattenEpubToc(children, depth + 1, output);
+  }
+  return output;
+}
+
+/**
+ * Build a reader-ready TOC as soon as epub.js has loaded navigation.
+ * Older / damaged EPUBs may have no usable NCX/NAV, so fall back to the spine.
+ */
+export function buildEpubToc(book, navigation, currentHref = '') {
+  const navigationItems = flattenEpubToc(navigation?.toc || []);
+  const source = navigationItems.length ? 'navigation' : 'spine';
+  const items = navigationItems.length ? navigationItems : (book?.spine?.spineItems || []).map((section, index) => ({
+    label: epubHrefLabel(section?.href, index),
+    href: section?.href || '',
+    id: section?.idref || '',
+    subitems: []
+  }));
+
+  for (const item of items) {
+    const resolved = resolveEpubTocTarget(book, item.href, currentHref);
+    item.resource = (resolved || '').split('#')[0];
+  }
+
+  return { items, source };
+}
+
 /**
  * Convert a target element's iframe viewport coordinates into an absolute
  * vertical scroll position inside epub.js' continuous manager container.
