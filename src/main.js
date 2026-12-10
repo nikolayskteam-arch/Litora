@@ -1344,8 +1344,6 @@ async function waitForEpubSectionView(manager, section, isCurrent, timeout = 120
   while (Date.now() < deadline) {
     if (!isCurrent()) return null;
     const view = getEpubSectionView(manager, section);
-    const iframe = view?.iframe;
-    const doc = iframe?.contentDocument || view?.contents?.document;
     // A cached epub.js view can exist before its iframe has been attached or
     // its body has finished loading. Do not treat that intermediate state as
     // a successful first-click navigation.
@@ -1497,6 +1495,16 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   if (!view || !isCurrent()) return false;
   await waitForEpubLayout();
   if (!isCurrent()) return false;
+  console.info('Litora: EPUB target view acquired', {
+    section: section.href,
+    sectionIndex: section.index,
+    viewSection: view.section?.href,
+    viewSectionIndex: view.section?.index,
+    iframeConnected: view.iframe?.isConnected,
+    iframeDocTitle: view.iframe?.contentDocument?.title,
+    contentsDocTitle: view.contents?.document?.title,
+    sameDocument: view.iframe?.contentDocument === view.contents?.document
+  });
   if (!isEpubSectionViewAttached(view)) {
     view = await ensureTargetView();
     if (!view || !isCurrent()) return false;
