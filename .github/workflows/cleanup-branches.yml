@@ -1,0 +1,90 @@
+name: Clean up closed pull request branches
+
+on:
+  # One-time sweep when this workflow is first added to main.
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cleanup-branches.yml'
+  # Keep the branch list short after future successful merges.
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: litora-branch-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.event_name == 'push' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Remove stale closed-PR branches safely
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PATH: ${{ github.event_path }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          open_prs="$(gh api --paginate --slurp "repos/${REPOSITORY}/pulls?state=open&per_page=100" | jq 'add')"
+
+          delete_if_safe() {
+            local branch="$1"
+            local expected_sha="$2"
+            local head_repo="$3"
+
+            if [[ -z "$branch" || "$branch" == "main" || "$head_repo" != "$REPOSITORY" ]]; then
+              return 0
+            fi
+
+            if jq -e --arg repo "$REPOSITORY" --arg branch "$branch" \
+              'any(.[]; .head.repo.full_name == $repo and .head.ref == $branch)' \
+              <<< "$open_prs" >/dev/null; then
+              echo "Keeping $branch: an open pull request still uses it."
+              return 0
+            fi
+
+            local ref_json
+            if ! ref_json="$(gh api "repos/${REPOSITORY}/git/ref/heads/${branch}" 2>/dev/null)"; then
+              echo "Skipping $branch: branch ref is already absent or not accessible."
+              return 0
+            fi
+
+            local current_sha
+            current_sha="$(jq -r '.object.sha' <<< "$ref_json")"
+            if [[ "$current_sha" != "$expected_sha" ]]; then
+              echo "Keeping $branch: its head moved after the pull request was created."
+              return 0
+            fi
+
+            gh api --method DELETE "repos/${REPOSITORY}/git/refs/heads/${branch}" >/dev/null
+            echo "Deleted stale branch: $branch"
+          }
+
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            closed_prs="$(gh api --paginate --slurp "repos/${REPOSITORY}/pulls?state=closed&per_page=100" | jq 'add')"
+            while IFS= read -r pr; do
+              branch="$(jq -r '.head.ref // ""' <<< "$pr")"
+              expected_sha="$(jq -r '.head.sha // ""' <<< "$pr")"
+              head_repo="$(jq -r '.head.repo.full_name // ""' <<< "$pr")"
+              delete_if_safe "$branch" "$expected_sha" "$head_repo"
+            done < <(jq -c '.[]' <<< "$closed_prs")
+          else
+            pr="$(jq -c '.pull_request' "$EVENT_PATH")"
+            if [[ "$(jq -r '.merged' <<< "$pr")" != "true" ]]; then
+              echo "Pull request was closed without merging; leaving its branch intact."
+              exit 0
+            fi
+            branch="$(jq -r '.head.ref // ""' <<< "$pr")"
+            expected_sha="$(jq -r '.head.sha // ""' <<< "$pr")"
+            head_repo="$(jq -r '.head.repo.full_name // ""' <<< "$pr")"
+            delete_if_safe "$branch" "$expected_sha" "$head_repo"
+          fi

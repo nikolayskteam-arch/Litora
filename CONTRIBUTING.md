@@ -11,6 +11,8 @@ Thanks for helping improve Litora.
    - `chore/<short-description>` for maintenance and documentation.
 3. Keep each pull request focused on one change.
 
+After a pull request is merged, the repository cleanup workflow removes its head branch when the branch still points to the exact merged commit and no open pull request uses it.
+
 ## Local development
 
 Requirements: Windows for the packaged desktop app, Node.js `>=22.12.0`, and npm.

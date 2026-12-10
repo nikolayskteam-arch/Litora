@@ -2,6 +2,8 @@
 
 Litora is a local-first desktop ebook library and reader for Windows. The application keeps its library data, reading progress, bookmarks, quotations and preferences on the user's device.
 
+[![Windows build](https://github.com/nikolayskteam-arch/Litora/actions/workflows/build-windows.yml/badge.svg?branch=main)](https://github.com/nikolayskteam-arch/Litora/actions/workflows/build-windows.yml)
+
 ## Features
 
 - Local ebook library and file management.
@@ -54,7 +56,7 @@ The packaged executable is written to `release-1.0.9/`.
 
 GitHub Actions checks out the tracked source tree, installs locked dependencies with `npm ci`, runs `npm run check`, builds the Windows portable executable and runs packaged-reader and EPUB stress tests.
 
-The build no longer reconstructs the application from a ZIP archive or applies a chain of Base64 patches.
+The build no longer reconstructs the application from a ZIP archive or applies a chain of Base64 patches. Build artifacts are retained by GitHub Actions for 30 days.
 
 ## Project status
 
@@ -64,3 +66,4 @@ The active development branch is `main`. Current open work is tracked in the [ro
 
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
+- [Changelog](CHANGELOG.md)
