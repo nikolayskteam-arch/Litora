@@ -1,6 +1,12 @@
 name: Build Litora Portable for Windows
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Litora-1.0.7-Source.zip'
+      - 'patches/**'
+      - '.github/workflows/build-windows.yml'
   push:
     branches: [main]
     paths:
@@ -35,6 +41,11 @@ jobs:
             git apply --directory=source $patchPath
             if ($LASTEXITCODE -ne 0) { throw "Failed to apply Litora $version patch." }
           }
+          $bookmarkPatch = 'patches/litora-1.0.9-epub2-bookmark-visibility.patch'
+          git apply --check --directory=source $bookmarkPatch
+          if ($LASTEXITCODE -ne 0) { throw 'EPUB 2 bookmark visibility test patch does not apply.' }
+          git apply --directory=source $bookmarkPatch
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to apply EPUB 2 bookmark visibility test patch.' }
           $version = (Get-Content 'source/package.json' -Raw | ConvertFrom-Json).version
           if ($version -ne '1.0.9') { throw "Expected Litora 1.0.9, got $version" }
           if (!(Test-Path 'source/package-lock.json')) { throw 'package-lock.json is missing.' }
