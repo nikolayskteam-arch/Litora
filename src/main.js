@@ -824,7 +824,9 @@ async function openEpub(bytes, bookRecord, sequence) {
   // clicks. A click made while the EPUB is opening can then supersede this
   // restore in the latest-task queue instead of waiting for an unnecessary
   // jump to the previous reading position.
-  const initialPosition = displayEpubPosition(rendition, bookRecord.cfi);
+  const initialPosition = state.pendingTocNavigation
+    ? Promise.resolve()
+    : displayEpubPosition(rendition, bookRecord.cfi);
   if (state.epubRenditionReady === renditionReady) {
     state.resolveEpubRenditionReady = null;
     resolveRenditionReady(true);
