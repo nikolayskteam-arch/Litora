@@ -47,7 +47,7 @@ The packaged executable is written to `release-1.0.9/`.
 | `tests/` | Unit and regression tests |
 | `scripts/` | Windows smoke tests and EPUB reader stress tests |
 | `assets/` | Application icons |
-| `docs/` | Engineering audit and test-book diagnostics |
+| `docs/` | Engineering audit, test-book diagnostics and current roadmap |
 | `archive/` | Historical source archive and legacy patch inputs; not used by CI |
 
 ## Continuous integration
@@ -55,3 +55,12 @@ The packaged executable is written to `release-1.0.9/`.
 GitHub Actions checks out the tracked source tree, installs locked dependencies with `npm ci`, runs `npm run check`, builds the Windows portable executable and runs packaged-reader and EPUB stress tests.
 
 The build no longer reconstructs the application from a ZIP archive or applies a chain of Base64 patches.
+
+## Project status
+
+The active development branch is `main`. Current open work is tracked in the [roadmap](docs/roadmap.md) and [GitHub Issues](https://github.com/nikolayskteam-arch/Litora/issues).
+
+## Project policies
+
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
