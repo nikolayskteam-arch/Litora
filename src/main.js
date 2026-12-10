@@ -1807,7 +1807,7 @@ async function openTocItem(index) {
     document.querySelectorAll('.toc-item').forEach((button, i) => button.classList.toggle('active', i === index));
   } catch (err) {
     console.error('Litora: TOC navigation failed', { index, item, format: state.currentFormat }, err);
-    const detail = String(err?.message || err || 'неизвестная ошибка').replace(/\\s+/g, ' ').slice(0, 72);
+    const detail = String(err?.message || err || 'неизвестная ошибка').replace(/\s+/g, ' ').slice(0, 72);
     toast(`Переход не выполнен: ${detail}`);
   } finally {
     if (tocNavigationId !== null && state.pendingTocNavigation?.id === tocNavigationId) {
