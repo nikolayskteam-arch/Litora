@@ -77,3 +77,11 @@ test('pauses automatic scrolling on pointer and touch interaction inside an EPUB
   f.listeners.get('touchstart').handler();
   assert.equal(pauses, 2);
 });
+
+test('uses horizontal wheel forwarding for paginated rendition flow', () => {
+  const f = fixture({ paginated:false, axis:'vertical' });
+  f.rendition.settings = { flow:'paginated' };
+  attachEpubWheelForwarding(f.rendition, f.view);
+  f.listeners.get('wheel').handler({ deltaX:0, deltaY:90, deltaMode:0, preventDefault() {} });
+  assert.deepEqual(f.calls, [{ left:90, behavior:'instant' }]);
+});
