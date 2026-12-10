@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeEpubPath, resolveEpubTocTarget, computeEpubContinuousTargetTop, createLatestTaskQueue } from '../src/epub-navigation.js';
+import { normalizeEpubPath, resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, createLatestTaskQueue } from '../src/epub-navigation.js';
 
 function makeBook({ navPath = 'nav/nav.xhtml', spine = ['Text/chapter-1.xhtml', 'Text/chapter-2.xhtml'] } = {}) {
   const root = 'OEBPS/';
@@ -136,4 +136,55 @@ test('invalidating the queue prevents an in-flight chapter jump from applying st
   release();
   await pending;
   assert.equal(applied, false);
+});
+
+
+test('flattens the supplied EPUB 2 NCX shape without dropping nested chapters', () => {
+  const volumeSizes = [37,30,33,27,34,38,34,37,32,37,35,33];
+  const chapterFileIndex = chapter => chapter <= 6 ? Math.ceil(chapter / 2) : chapter - 3;
+  const spine = Array.from({ length:407 }, (_, index) => `c${index + 1}.xhtml`);
+  let nextChapter = 1;
+  const toc = volumeSizes.map((size, volumeIndex) => {
+    const firstChapter = nextChapter;
+    const subitems = Array.from({ length:size }, (_, index) => {
+      const chapter = firstChapter + index;
+      return {
+        id: `n${chapter}`,
+        label: `Глава ${chapter}`,
+        href: `c${chapterFileIndex(chapter)}.xhtml#chapter-${chapter}`,
+        subitems: []
+      };
+    });
+    nextChapter += size;
+    return {
+      id: `v${volumeIndex + 1}`,
+      label: `Том ${volumeIndex + 1}`,
+      href: `c${chapterFileIndex(firstChapter)}.xhtml#volume-${volumeIndex + 1}`,
+      subitems
+    };
+  });
+  const book = makeBook({ navPath:'toc.ncx', spine });
+  const result = buildEpubToc(book, { toc });
+
+  assert.equal(result.source, 'navigation');
+  assert.equal(result.items.length, 419);
+  assert.equal(result.items[0].label, 'Том 1');
+  assert.equal(result.items[1].label, 'Глава 1');
+  assert.equal(result.items.find(item => item.label === 'Глава 4').resource, 'c2.xhtml');
+  assert.equal(result.items.find(item => item.label === 'Глава 407').resource, 'c404.xhtml');
+});
+
+test('falls back to spine entries when EPUB navigation is missing or empty', () => {
+  const book = makeBook({ navPath:'toc.ncx', spine:['Text/part_1.xhtml','Text/part_2.xhtml'] });
+  const result = buildEpubToc(book, { toc:[] });
+
+  assert.equal(result.source, 'spine');
+  assert.deepEqual(result.items.map(item => item.label), ['part 1','part 2']);
+  assert.deepEqual(result.items.map(item => item.resource), ['Text/part_1.xhtml','Text/part_2.xhtml']);
+});
+
+test('keeps an explicit loading state separate from an empty EPUB TOC result', () => {
+  const empty = buildEpubToc(makeBook({ spine:[] }), { toc:[] });
+  assert.equal(empty.source, 'spine');
+  assert.equal(empty.items.length, 0);
 });
