@@ -259,18 +259,41 @@ try {
   }));
   await page.waitForFunction(() => document.querySelector('.toc-item.active')?.dataset.tocIndex === '0');
   const waitForChapter = async chapter => {
-    await page.waitForFunction(chapter => {
-      const host = document.querySelector('.epub-container')?.getBoundingClientRect();
-      return host && [...document.querySelectorAll('#reader iframe')].some(f => {
-        const h = f.contentDocument?.getElementById('heading');
-        const y = h && f.getBoundingClientRect().top + h.getBoundingClientRect().top;
-        return h?.textContent === `Глава ${chapter}` && y >= host.top - 4 && y < host.bottom;
-      });
-    }, chapter);
-    await page.waitForFunction(chapter =>
-      document.querySelector('.toc-item.active')?.dataset.tocIndex === String(chapter - 1),
-      chapter
-    );
+    try {
+      await page.waitForFunction(chapter => {
+        const host = document.querySelector('.epub-container')?.getBoundingClientRect();
+        return host && [...document.querySelectorAll('#reader iframe')].some(f => {
+          const h = f.contentDocument?.getElementById('heading');
+          const y = h && f.getBoundingClientRect().top + h.getBoundingClientRect().top;
+          return h?.textContent === `Глава ${chapter}` && y >= host.top - 4 && y < host.bottom;
+        });
+      }, chapter);
+      await page.waitForFunction(chapter =>
+        document.querySelector('.toc-item.active')?.dataset.tocIndex === String(chapter - 1),
+        chapter
+      );
+    } catch (error) {
+      const snapshot = await page.evaluate(chapter => ({
+        chapter,
+        toast:document.getElementById('toast')?.textContent,
+        footer:document.getElementById('footer-status')?.textContent,
+        active:document.querySelector('.toc-item.active')?.dataset.tocIndex,
+        tocCount:document.querySelectorAll('.toc-item').length,
+        scrollTop:document.querySelector('.epub-container')?.scrollTop,
+        frames:[...document.querySelectorAll('#reader iframe')].map(frame => {
+          const heading = frame.contentDocument?.getElementById('heading');
+          const rect = heading?.getBoundingClientRect();
+          return {
+            href:frame.contentWindow?.location?.href,
+            connected:frame.isConnected,
+            heading:heading?.textContent,
+            top:rect && frame.getBoundingClientRect().top + rect.top
+          };
+        })
+      }), chapter);
+      console.error('CHAPTER DIAGNOSTIC', JSON.stringify(snapshot));
+      throw error;
+    }
   };
   await page.click('.toc-item:nth-child(4)');
   await waitForChapter(4);
