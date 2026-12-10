@@ -709,6 +709,7 @@ async function openEpub(bytes, bookRecord, sequence) {
     })
   ]).finally(() => clearTimeout(navigationTimer));
   if (sequence !== state.openSequence) return;
+  console.info('Litora: EPUB navigation promise resolved');
 
   // Navigation and resource replacement are independent epub.js phases.
   // Publish the NCX/NAV as soon as it is parsed; do not wait for book.opened,
@@ -734,6 +735,7 @@ async function openEpub(bytes, bookRecord, sequence) {
     ]);
   } finally { clearTimeout(openedTimer); }
   if (sequence !== state.openSequence) return;
+  console.info('Litora: EPUB archive resources ready');
 
   const metadata = await book.loaded.metadata;
   if (sequence !== state.openSequence) return;
