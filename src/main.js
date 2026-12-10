@@ -1674,8 +1674,9 @@ async function openTocItem(index) {
         const href = String(item.href || '').trim();
         if (!href) throw new Error(`В записи оглавления нет ссылки: ${item.label || index + 1}`);
         const stillCurrent = () => isCurrent() && rendition === state.rendition && book === state.epub;
-        await displayEpubTocTarget(book, rendition, href, state.currentLocation?.start?.href || '', stillCurrent);
-        if (!stillCurrent() || state.currentToc?.[index] !== item) return;
+        const positioned = await displayEpubTocTarget(book, rendition, href, state.currentLocation?.start?.href || '', stillCurrent);
+        console.info('Litora: EPUB target display result', { index, positioned, stillCurrent: stillCurrent() });
+        if (!positioned || !stillCurrent() || state.currentToc?.[index] !== item) return;
         state.currentTocIndex = index;
         document.querySelectorAll('.toc-item').forEach((button, i) => button.classList.toggle('active', i === index));
         console.info('Litora: TOC task completed', { index, href: item.href });
