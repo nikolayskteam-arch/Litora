@@ -1859,15 +1859,7 @@ async function displayEpubTocTarget(book, rendition, href, currentHref = '', isC
   throw new Error(`Не удалось перейти к якорю #${fragment} в ${section.href}`);
   } finally {
     clearEpubManagerTrim(manager);
-    try {
-      // Finish manager work queued during the protected navigation before
-      // restoring normal cleanup. Otherwise a previously queued trim could
-      // run immediately after release and remove the target we just positioned.
-      await waitForEpubManagerQueue(manager, () => true, 8000);
-    } finally {
-      clearEpubManagerTrim(manager);
-      releaseTargetViewGuard();
-    }
+    releaseTargetViewGuard();
   }
 }
 
