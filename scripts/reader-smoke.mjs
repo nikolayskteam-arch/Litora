@@ -528,9 +528,12 @@ try {
 
     await page.click(`.toc-item:nth-child(${jump.index + 1})`);
     await waitForLargeTarget(jump.anchor, jump.label);
+    // The target can become visible before epub.js finishes its manager queue
+    // and Litora commits the active TOC index on very large books.
     await page.waitForFunction(index =>
       document.querySelector('.toc-item.active')?.dataset.tocIndex === String(index),
-      jump.index
+      jump.index,
+      { timeout:30000 }
     );
 
     if (jump.label === 'Глава 4') {
