@@ -842,7 +842,7 @@ async function openEpub(bytes, bookRecord, sequence) {
     const resolved = resolveEpubTocTarget(book, item.href, activeHref);
     item.resource = (resolved || '').split('#')[0];
   }
-  state.currentTocIndex = state.currentToc.findIndex(item => item.resource === activeHref);
+  if (!state.pendingTocNavigation) state.currentTocIndex = state.currentToc.findIndex(item => item.resource === activeHref);
   for (const bm of bookRecord.bookmarks || []) if (bm.cfi) addEpubAnnotation(bm);
   state.currentWordCount = 0;
   renderSidePanel();
@@ -1548,12 +1548,32 @@ async function openTocItem(index) {
   let tocNavigationId = null;
 
   try {
+    // The TOC is published as soon as NCX/NAV is ready, which can be before
+    // epub.js has finished preparing archive resources and creating a rendition.
+    // Preserve the click and run it as soon as the reader is ready.
+    if (state.currentFormat === 'epub' && !state.rendition) {
+      const opening = state.epubOpening;
+      if (!opening) return;
+      tocNavigationId = ++state.tocNavigationSequence;
+      state.pendingTocNavigation = { id: tocNavigationId, index };
+      try { await opening; } catch { return; }
+      if (
+        state.pendingTocNavigation?.id !== tocNavigationId ||
+        opening !== state.epubOpening ||
+        state.currentToc?.[index] !== item ||
+        !state.rendition ||
+        !state.epub
+      ) return;
+    }
+
     // EPUB navigation is handled by epub.js because each chapter may live in
     // its own XHTML document inside the book archive.
     if (state.rendition && state.epub) {
       const queue = state.epubNavigationQueue;
-      tocNavigationId = ++state.tocNavigationSequence;
-      state.pendingTocNavigation = { id: tocNavigationId, index };
+      if (tocNavigationId === null) {
+        tocNavigationId = ++state.tocNavigationSequence;
+        state.pendingTocNavigation = { id: tocNavigationId, index };
+      }
       const task = queue.enqueue(async isCurrent => {
         const rendition = state.rendition;
         const book = state.epub;
