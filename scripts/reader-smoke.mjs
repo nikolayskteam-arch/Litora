@@ -202,6 +202,7 @@ try {
   assert.equal(await page.locator('#setting-smooth-scroll').isChecked(), false);
   assert.equal(await page.locator('#setting-auto-scroll-speed').inputValue(), '120');
   await page.click('#settings-modal .secondary-button');
+  await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press('PageDown');
   await page.waitForFunction(() => document.querySelector('#reader-viewport').scrollTop > 0);
   await page.keyboard.press('Home');
