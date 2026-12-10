@@ -2245,8 +2245,9 @@ function startAutoScroll() {
     const speed = Number.isFinite(configuredSpeed) ? Math.min(240, Math.max(20, configuredSpeed)) : 60;
     const distance = speed * elapsedMilliseconds / 1000;
     if (distance > 0) {
-      if (horizontal) target.scrollLeft = position + distance;
-      else target.scrollTop = position + distance;
+      target.scrollBy(horizontal
+        ? { left:distance, behavior:'instant' }
+        : { top:distance, behavior:'instant' });
     }
     const nextPosition = horizontal ? target.scrollLeft : target.scrollTop;
     if (Math.abs(nextPosition - position) < 0.1) stalledMilliseconds += elapsedMilliseconds;
