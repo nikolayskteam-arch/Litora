@@ -75,6 +75,13 @@ export function rtfToText(source) {
       const parameter = match[2] == null ? null : Number(match[2]);
       i += match[0].length;
 
+      // Unicode fallback may itself be an RTF control word (for example
+      // \\emdash), not only a literal character or hex escape.
+      if (fallbackChars > 0) {
+        fallbackChars -= 1;
+        continue;
+      }
+
       if (SKIPPED_DESTINATIONS.has(word)) {
         skipGroup = true;
         continue;

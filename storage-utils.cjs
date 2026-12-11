@@ -63,9 +63,9 @@ function cleanBook(book) {
   const file = safeFileName(book.file);
   const format = String(book.format || path.extname(file).slice(1)).toLowerCase();
   if (!SUPPORTED_FORMATS.has(format)) return null;
-  const bookmarks = Array.isArray(book.bookmarks) ? book.bookmarks.slice(0, 5000).map(b => ({
+  const bookmarks = Array.isArray(book.bookmarks) ? book.bookmarks.map(b => ({
     id: String(b?.id || crypto.randomUUID()).slice(0, 100),
-    quote: String(b?.quote || '').slice(0, 12000),
+    quote: String(b?.quote || ''),
     prefix: String(b?.prefix || '').slice(-300),
     suffix: String(b?.suffix || '').slice(0, 300),
     cfi: typeof b?.cfi === 'string' ? b.cfi.slice(0, 4000) : '',
@@ -73,7 +73,7 @@ function cleanBook(book) {
     end: b?.end == null ? null : finiteNumber(b.end, null, 0, 100_000_000),
     page: b?.page == null ? null : finiteNumber(b.page, null, 1, 10_000_000),
     chapterTitle: String(b?.chapterTitle || '').slice(0, 300),
-    note: String(b?.note || '').slice(0, 8000),
+    note: String(b?.note || ''),
     color: /^#[0-9a-f]{6}$/i.test(b?.color || '') ? b.color : '#f3d77a',
     tag: String(b?.tag || '').slice(0, 80),
     createdAt: finiteNumber(b?.createdAt, Date.now(), 0, Number.MAX_SAFE_INTEGER)

@@ -227,3 +227,29 @@ export function createLatestTaskQueue() {
     }
   };
 }
+
+
+/** Whether a chapter start is visible after a continuous-flow jump. */
+export function isEpubTargetStartVisible({
+  targetTop = 0,
+  targetBottom = 0,
+  viewportHeight = 0,
+  atEnd = false,
+  alignmentTolerance = 28,
+  visibilityTolerance = 4
+} = {}) {
+  const values = [targetTop, targetBottom, viewportHeight, alignmentTolerance, visibilityTolerance].map(Number);
+  if (!values.every(Number.isFinite) || viewportHeight <= 0) return false;
+  const [top, bottom, height, align, visible] = values;
+  if (bottom <= visible || top >= height - visible) return false;
+  return (top >= -align && top <= align) || (atEnd && top < height - visible);
+}
+
+/** Convert a within-section fraction into a vertical scroll offset. */
+export function computeEpubSectionProgressTarget({ progress = 0, scrollHeight = 0, clientHeight = 0 } = {}) {
+  const values = [progress, scrollHeight, clientHeight].map(Number);
+  if (!values.every(Number.isFinite)) return 0;
+  const fraction = Math.max(0, Math.min(1, values[0]));
+  const maximum = Math.max(0, values[1] - values[2]);
+  return maximum * fraction;
+}
