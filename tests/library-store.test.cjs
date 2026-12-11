@@ -383,3 +383,33 @@ test('a different document with the same id is skipped and cannot supply rollbac
   assert.deepEqual(await store.snapshot(),before);
   assert.deepEqual(await fs.readdir(path.join(root,'books')),[]);
 });
+
+test('legacy library without a recorded digest merges an identical book',async t=>{
+  const {dir,store,root,add}=await library(t);
+  const book=await add('old.txt','text');
+  const archive=path.join(dir,'archive.zip');
+  await store.exportZip(archive);
+  const local=await store.snapshot();
+  delete local.books[0].sha256;
+  local.books[0].progress=.5;
+  local.books[0].favorite=true;
+  await fs.writeFile(path.join(root,'library.json'),JSON.stringify(local));
+  const result=await store.importZip(archive);
+  assert.equal(result.books[0].sha256,book.sha256);
+  assert.equal(result.books[0].progress,.5);
+  assert.equal(result.books[0].favorite,true);
+  assert.deepEqual(result.skipped,[]);
+});
+
+test('missing unrelated file aborts import and preserves manifest, book bytes and generation',async t=>{
+  const {dir,store,root,add}=await library(t);
+  const book=await add('one.txt','one');
+  const archive=path.join(dir,'archive.zip');
+  await store.exportZip(archive);
+  const other=await add('two.txt','two');
+  await fs.unlink(path.join(root,'books',other.file));
+  const before=await store.snapshot();
+  await assert.rejects(store.importZip(archive),/Не найден файл книги/);
+  assert.deepEqual(await store.snapshot(),before);
+  assert.deepEqual(await fs.readdir(path.join(root,'books')),[book.file]);
+});

@@ -25,7 +25,7 @@ const controls = new Map([...document.querySelectorAll('[id]')].map(el => [el.id
 const $ = id => controls.get(id) || controls.get('side-panel').querySelector('#' + CSS.escape(id));
 const state = {
   view:'reader', returnBookId:null, readerPlace:null, enteringLibrary:false, catalogRequest:0,
-  importing:false, savingFavorite:false, editingNote:null, pdfJump:null,
+  importing:false, openingFromCatalog:false, savingFavorite:false, editingNote:null, pdfJump:null,
   books: [], settings: {}, current: null, currentFormat: '',
   epub: null, rendition: null, pdf: null, pendingSelection: null, selectedColor: '#f3d77a',
   activePanel: 'toc', searchHits: [], searchIndex: -1, currentTocIndex: -1, currentTocStatus: 'idle', tocNavigationSequence: 0, pendingTocNavigation: null, saveTimer: null, saveMaxTimer: null, epubIndexReady: false, cbzObserver: null, cbzLoads: new Map(),
@@ -123,7 +123,7 @@ function persistState() {
 }
 function findBook(id) { return state.books.find(b => b.id === id); }
 function coverMarkup(book) {
-  if (book.coverDataUrl) return `<img src="${escapeHtml(book.coverDataUrl)}" alt="">`;
+  if (book.coverDataUrl) return `<img loading="lazy" decoding="async" src="${escapeHtml(book.coverDataUrl)}" alt="">`;
   const letter = escapeHtml((book.title || book.name || 'L').trim().slice(0,1).toUpperCase());
   return letter;
 }
@@ -2444,6 +2444,7 @@ async function importBackup() {
       const browsing = state.view === 'library';
       const currentId = browsing ? state.returnBookId : state.current?.id;
       state.catalogRequest++;
+      state.openingFromCatalog = false;
       state.readerPlace = null;
       state.openSequence++;
       resetReader();
@@ -2592,10 +2593,18 @@ async function restoreMountedReader() {
 
 async function showLibrary() {
   if (state.view === 'library') {
+    // Staying in the catalog is also a way to cancel a slow book open.
+    if (state.openingFromCatalog) {
+      state.catalogRequest++;
+      state.openingFromCatalog = false;
+      showWelcome();
+      state.readerPlace = null;
+      catalog.message();
+    }
     catalog.focus();
     return;
   }
-  if (!state.initialized || state.enteringLibrary || document.querySelector('dialog[open]')) return;
+  if (!state.initialized || state.importing || state.enteringLibrary || document.querySelector('dialog[open]')) return;
   stopAutoScroll();
   state.epubNavigationQueue.invalidate();
   state.pdfJump = null;
@@ -2634,6 +2643,7 @@ async function showLibrary() {
 async function openFromLibrary(id) {
   if (state.view !== 'library' || state.importing) return;
   const request = ++state.catalogRequest;
+  state.openingFromCatalog = true;
   catalog.remember();
   const book = findBook(id);
   try {
@@ -2654,6 +2664,8 @@ async function openFromLibrary(id) {
   } catch (error) {
     if (request !== state.catalogRequest) return;
     catalog.message(error.message || 'Не удалось открыть книгу', () => openFromLibrary(id));
+  } finally {
+    if (request === state.catalogRequest) state.openingFromCatalog = false;
   }
 }
 

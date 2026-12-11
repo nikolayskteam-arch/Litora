@@ -1,6 +1,6 @@
 /* The reader stays laid out in its grid cell, including EPUB iframes. */
 #reader-view, #library-view { grid-area:1 / 2; }
-#reader-view[inert] { visibility:hidden; pointer-events:none; }
+#reader-view[inert] { visibility:hidden; opacity:0; pointer-events:none; }
 #library-view[hidden], #library-view [hidden], #library-facets[hidden] { display:none; }
 #library-save-error { padding:8px 18px; overflow-wrap:anywhere; color:var(--text); }
 #retry-library { color:var(--gold); border:0; background:transparent; text-decoration:underline; }

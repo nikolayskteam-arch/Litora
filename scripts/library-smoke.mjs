@@ -25,10 +25,10 @@ async function createPage(size) {
       progress:[.64,.21,0,1][i%4], addedAt:10000-i, lastRead:i===0 ? 20000 : 0, readingSeconds:0
     }));
     if (count) initial.at(-1).title = '<em>Последняя</em> ' + 'длинное название '.repeat(16);
-    let menu;
+    let menu, importCount = 0;
     window.reads = [];
     window.litora = {
-      getInitialData:async () => ({books:initial,settings:{},generation:0}),
+      getInitialData:async () => ({books:structuredClone(initial),settings:{},generation:0}),
       rendererReady:async () => {},
       onMenuAction:fn => {menu = fn;},
       closeReady:async error => {window.closeError = error || '';},
@@ -44,7 +44,10 @@ async function createPage(size) {
         added:[{id:'fresh-001',title:'Новая книга',format:'txt',name:'new.txt',addedAt:Date.now()},
           {id:'fresh-002',title:'Ещё одна',format:'txt',name:'two.txt',addedAt:Date.now()},initial[0]]
       }),
-      importBackup:async () => ({books:[{...initial[0],file:'replacement.txt',title:'Восстановленная книга'}],settings:{theme:'light'},generation:1}),
+      importBackup:async () => ({
+        books:[{...initial[0],file:'replacement.txt',title:'Восстановленная книга'}],
+        settings:{theme:'light'},generation:++importCount
+      }),
       saveState:async data => {
         if (window.failSave) return false;
         window.saved = structuredClone(data);
@@ -179,8 +182,20 @@ try {
   assert.ok(await page.isVisible('#library-view'));
   await page.click('#catalog-return');
   await page.waitForSelector('#welcome-screen');
+  await page.click('#open-library');
+  await page.click('[data-open="demo-book-0"]');
+  await page.waitForSelector('#library-view',{state:'hidden'});
+  const readsBeforeReplace = await page.evaluate(()=>window.reads.length);
+  await page.click('#open-library');
+  await page.waitForSelector('#catalog-query');
+  await page.click('#import-backup');
+  await page.waitForFunction(()=>document.querySelector('#toast').textContent==='Библиотека импортирована');
+  assert.equal(await page.textContent('#catalog-return'),'К чтению');
+  await page.click('#catalog-return');
+  await page.waitForSelector('#library-view',{state:'hidden'});
+  assert.equal(await page.evaluate(()=>window.reads.length),readsBeforeReplace+1);
   await page.evaluate(()=>window.command('prepare-close'));
-  await page.waitForFunction(()=>window.saved.generation===1);
+  await page.waitForFunction(()=>window.saved.generation===2);
   assert.equal(await page.evaluate(()=>window.saved.books[0].title),'Восстановленная книга');
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);
