@@ -233,3 +233,22 @@ test('computes a vertical seek fraction within a long single-spine section', () 
     progress:2, scrollHeight:100, clientHeight:800
   }), 0);
 });
+
+test('continuous progress is relative to the selected view and clamped at the final viewport',()=>{
+  const geometry = {scrollHeight:12000, clientHeight:800, sectionTop:4000, sectionHeight:4000};
+  assert.equal(computeEpubSectionProgressTarget({...geometry,progress:0}),4000);
+  assert.equal(computeEpubSectionProgressTarget({...geometry,progress:.5}),6000);
+  assert.equal(computeEpubSectionProgressTarget({...geometry,sectionTop:8000,progress:1}),11200);
+});
+
+test('repeated TOC lookups reuse the book spine index',()=>{
+  const spine = Array.from({length:400},(_,i)=>'Text/c'+i+'.xhtml');
+  const book = makeBook({spine});
+  let calls = 0;
+  book.resolve = href => { calls++; return 'OPS/'+href; };
+  const nav = {toc:spine.map(href=>({href:'../'+href}))};
+  for (let pass=0;pass<2;pass++) {
+    assert.deepEqual(buildEpubToc(book,nav).items.map(item=>item.resource),spine);
+  }
+  assert.ok(calls<=5*spine.length);
+});

@@ -194,20 +194,24 @@ async function start() {
     if (result.canceled || !result.filePaths[0]) return null;
     const source = result.filePaths[0];
     const preview = await store.inspectImportZip(source);
-    let conflictStrategy = 'merge';
-    if (preview.conflicts.length) {
-      const choice = await dialog.showMessageBox(mainWindow, {
-        type:'warning',
-        message:`В архиве ${preview.books} книг. Совпадающих с текущей библиотекой: ${preview.conflicts.length}.`,
-        detail:'«Объединить» сохранит локальный прогресс и заметки, добавит новые закладки и оставит текущие файлы книг. «Заменить» восстановит записи из архива. Перед импортом будет создан отдельный ZIP-снимок текущей библиотеки в LitoraData/backups.',
-        buttons:['Объединить и сохранить локальные данные','Заменить записи данными архива','Отмена'],
-        defaultId:0,
-        cancelId:2
-      });
-      if (choice.response === 2) return null;
-      conflictStrategy = choice.response === 1 ? 'replace' : 'merge';
-    }
-    return store.importZip(source, { conflictStrategy });
+    const conflicts = preview.conflicts.length;
+    const choice = await dialog.showMessageBox(mainWindow, {
+      type: conflicts ? 'warning' : 'question',
+      message: `В архиве книг: ${preview.books}. Совпадает по идентификатору: ${conflicts}.`,
+      detail: conflicts
+        ? 'При объединении сохранятся местные позиции, заметки и коллекции. Новые закладки добавятся только к тому же тексту. Другие версии книг будут пропущены. При замене совпавшие записи будут взяты из архива. До записи будет создан ZIP для отката.'
+        : 'Книги из архива будут добавлены в библиотеку.',
+      checkboxLabel: 'Восстановить общие настройки чтения из архива',
+      checkboxChecked: preview.empty,
+      buttons: conflicts ? ['Объединить и сохранить локальные данные','Заменить записи данными архива','Отмена'] : ['Импортировать','Отмена'],
+      defaultId: 0,
+      cancelId: conflicts ? 2 : 1
+    });
+    if (choice.response === (conflicts ? 2 : 1)) return null;
+    return store.importZip(source, {
+      conflictStrategy: choice.response === 1 ? 'replace' : 'merge',
+      restoreSettings: choice.checkboxChecked
+    });
   });
   handle('app:show-data-folder', async () => {
     const error = await shell.openPath(dataRoot);

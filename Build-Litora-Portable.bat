@@ -2,10 +2,10 @@
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
-title Litora 1.10.1 - Portable EXE Builder
+title Litora 1.10.2 - Portable EXE Builder
 
 echo.
-echo  LITORA 1.10.1 - сборка Portable EXE для Windows x64
+echo  LITORA 1.10.2 - сборка Portable EXE для Windows x64
 echo  ================================================
 echo.
 
@@ -41,7 +41,7 @@ if errorlevel 1 goto failed
 echo.
 echo ================================================
 echo УСПЕШНО! Сборка завершена.
-echo Файл: release-1.10.1\Litora-1.10.1-x64-Portable.exe
+echo Файл: release-1.10.2\Litora-1.10.2-x64-Portable.exe
 echo ================================================
 echo.
 pause

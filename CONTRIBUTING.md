@@ -34,7 +34,7 @@ To build the portable Windows executable:
 npm run dist:win
 ```
 
-The output is written to `release-1.0.9/`.
+The output is written to `release-1.10.2/`.
 
 ## Reader and EPUB changes
 

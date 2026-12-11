@@ -44,6 +44,7 @@ button:disabled,input:disabled{opacity:.42;cursor:not-allowed}
 .side-panel{flex:1;min-height:90px;overflow:auto;padding:3px 10px 12px}
 .side-empty{padding:14px 9px;color:var(--muted);font-size:11px;line-height:1.6}
 .toc-item,.bookmark-item{width:100%;display:grid;grid-template-columns:7px minmax(0,1fr) auto;grid-template-rows:auto auto;align-items:start;gap:8px;text-align:left;background:transparent;border:0;border-radius:7px;padding:8px;color:var(--text);font-size:11px}
+.toc-item{grid-template-columns:max-content minmax(0,1fr)}
 .toc-item:hover,.bookmark-item:hover{background:var(--panel-2)}
 .toc-item.active{background:var(--panel-2);box-shadow:inset 2px 0 0 var(--gold)}
 .toc-index{color:var(--gold);font-size:9px;min-width:19px;padding-top:1px}

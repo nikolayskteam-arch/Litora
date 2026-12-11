@@ -69,6 +69,23 @@ function sectionPaths(book, section) {
   return [...new Set(values.filter(Boolean))];
 }
 
+// The EPUB spine is immutable after loading. Index both forms of each path
+// once per book, retaining ambiguity when two sections share a candidate.
+const pathIndexes = new WeakMap();
+function spineIndex(book, items) {
+  const cached = pathIndexes.get(items);
+  if (cached?.book === book && cached?.length === items.length) return cached;
+  const exact = new Map(), paths = new Map();
+  for (const section of items) {
+    const aliases = sectionPaths(book, section);
+    paths.set(section, aliases);
+    for (const name of aliases) exact.set(name, exact.has(name) ? null : section);
+  }
+  const index = { book, length:items.length, exact, paths };
+  pathIndexes.set(items, index);
+  return index;
+}
+
 function splitHref(href) {
   const raw = String(href || '').trim();
   if (!raw) return null;
@@ -111,10 +128,11 @@ export function resolveEpubTocTarget(book, href, currentHref = '') {
 
   // Prefer exact path matches, which are safe even when filenames repeat in
   // different folders.
+  const index = spineIndex(book, spineItems);
   for (const candidate of candidates) {
-    const matches = spineItems.filter(section => sectionPaths(book, section).includes(candidate));
-    if (matches.length === 1) return `${matches[0].href}${parsed.fragment}`;
-    if (matches.length > 1) return null;
+    if (!index.exact.has(candidate)) continue;
+    const match = index.exact.get(candidate);
+    return match ? `${match.href}${parsed.fragment}` : null;
   }
 
   // epub.js may already know how to resolve a direct href or an idref.
@@ -126,7 +144,7 @@ export function resolveEpubTocTarget(book, href, currentHref = '') {
   // Some older books use a root-relative or differently cased prefix. Permit
   // only one unique suffix match; never guess between duplicate chapter names.
   const matches = spineItems.filter(section => {
-    const paths = sectionPaths(book, section);
+    const paths = index.paths.get(section);
     return candidates.some(candidate => paths.some(path =>
       candidate.endsWith(`/${path}`) || path.endsWith(`/${candidate}`)
     ));
@@ -246,10 +264,15 @@ export function isEpubTargetStartVisible({
 }
 
 /** Convert a within-section fraction into a vertical scroll offset. */
-export function computeEpubSectionProgressTarget({ progress = 0, scrollHeight = 0, clientHeight = 0 } = {}) {
-  const values = [progress, scrollHeight, clientHeight].map(Number);
+export function computeEpubSectionProgressTarget({
+  progress = 0, scrollHeight = 0, clientHeight = 0,
+  sectionTop = 0, sectionHeight = scrollHeight
+} = {}) {
+  const values = [progress, scrollHeight, clientHeight, sectionTop, sectionHeight].map(Number);
   if (!values.every(Number.isFinite)) return 0;
   const fraction = Math.max(0, Math.min(1, values[0]));
   const maximum = Math.max(0, values[1] - values[2]);
-  return maximum * fraction;
+  const start = Math.max(0, values[3]);
+  const extent = Math.max(0, Math.min(values[4], maximum - start));
+  return Math.min(maximum, start + extent * fraction);
 }

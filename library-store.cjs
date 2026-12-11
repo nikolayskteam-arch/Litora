@@ -39,6 +39,7 @@ function parseState(parsed) {
       throw new Error('Некорректная или повторяющаяся запись книги в library.json');
     }
     ids.add(book.id);
+    book.sha256 = book.sha256.toLowerCase();
     return book;
   });
   return { version: 1, books, settings: cleanSettings(parsed.settings) };
@@ -189,23 +190,24 @@ function createStore(root, options = {}) {
     }
   }
 
-  async function exportZip(destination, options = {}) {
+  async function exportZip(destination) {
+    return writeArchive(destination, await read());
+  }
+
+  async function writeArchive(destination, state) {
     const relative = path.relative(root, path.resolve(destination));
     if ([file, backup].some(p => path.relative(p, destination) === '') ||
         relative.split(path.sep)[0]?.toLowerCase() === 'books') {
       throw new Error('Выберите путь вне рабочих файлов библиотеки');
     }
-    const state = await read(), zip = new JSZip();
+    const zip = new JSZip();
     const manifest = JSON.stringify(state, null, 2);
     let total = Buffer.byteLength(manifest);
     if (total > 256 * 1024 * 1024) throw new Error('Список книг слишком большой для резервной копии');
     // Open each source when JSZip consumes it, even for large libraries.
     for (const book of state.books) {
       const source = path.join(booksDir, book.file);
-      if (!await exists(source)) {
-        if (options.verify !== false) throw new Error('Не найден файл книги: ' + book.name);
-        continue;
-      }
+      if (!await exists(source)) throw new Error('Не найден файл книги: ' + book.name);
       const { size } = await fs.stat(source);
       total += size;
       if (size > MAX_BOOK || total > maxExpanded) throw new Error('Библиотека превышает допустимый размер резервной копии');
@@ -215,7 +217,7 @@ function createStore(root, options = {}) {
           hash.update(chunk);
           yield chunk;
         }
-        if (options.verify !== false && book.sha256 && hash.digest('hex') !== book.sha256) {
+        if (book.sha256 && hash.digest('hex') !== book.sha256) {
           throw new Error('Файл книги повреждён: ' + book.name);
         }
       })());
@@ -260,40 +262,32 @@ function createStore(root, options = {}) {
     const current = await read();
     const ids = new Set(current.books.map(book => book.id));
     const conflicts = incoming.books.filter(book => ids.has(book.id)).map(book => book.name);
-    return { books: incoming.books.length, conflicts };
+    return { books: incoming.books.length, conflicts, empty: current.books.length === 0 };
   }
 
-  function mergeImportedBook(local, incoming, sameContent) {
-    const preferred = sameContent && (incoming.lastRead || 0) > (local.lastRead || 0) ? incoming : local;
-    const marks = new Map((incoming.bookmarks || []).map(mark => [mark.id, mark]));
-    for (const localMark of local.bookmarks || []) {
-      const importedMark = marks.get(localMark.id);
-      if (!importedMark) {
-        marks.set(localMark.id, localMark);
-        continue;
-      }
-      marks.set(localMark.id, {
-        ...importedMark,
-        ...localMark,
-        quote: localMark.quote || importedMark.quote,
-        note: localMark.note || importedMark.note,
-        prefix: localMark.prefix || importedMark.prefix,
-        suffix: localMark.suffix || importedMark.suffix,
-        cfi: localMark.cfi || importedMark.cfi,
-        chapterTitle: localMark.chapterTitle || importedMark.chapterTitle,
-        tag: localMark.tag || importedMark.tag
-      });
+  function mergeImportedBook(local, incoming) {
+    // lastRead cannot tell us when a note, collection or favorite was edited.
+    const marks = new Map((local.bookmarks || []).map(mark => [mark.id, mark]));
+    for (const mark of incoming.bookmarks || []) {
+      if (!marks.has(mark.id)) marks.set(mark.id, mark);
     }
     return {
-      ...incoming,
-      ...preferred,
-      file: local.file,
-      sha256: local.sha256,
+      ...local,
       bookmarks: [...marks.values()],
-      readingSeconds: Math.max(local.readingSeconds || 0, incoming.readingSeconds || 0),
-      lastRead: Math.max(local.lastRead || 0, incoming.lastRead || 0),
-      settings: { ...(incoming.settings || {}), ...(local.settings || {}) }
+      readingSeconds: Math.max(local.readingSeconds || 0, incoming.readingSeconds || 0)
     };
+  }
+
+  async function preImportSnapshot(current, repaired) {
+    const snapshotsDir = path.join(root, 'backups');
+    await fs.mkdir(snapshotsDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const destination = path.join(snapshotsDir, `Litora-pre-import-${stamp}-${crypto.randomUUID().slice(0, 8)}.zip`);
+    // For repaired entries use verified bytes with the original metadata.
+    // Always check every other file too. An incomplete rollback must abort import.
+    const books = current.books.map(book => repaired.get(book.id) || book);
+    await writeArchive(destination, { ...current, books });
+    return destination;
   }
 
   async function importZip(source, options = {}) {
@@ -302,15 +296,9 @@ function createStore(root, options = {}) {
     const current = await read();
     const currentIds = new Set(current.books.map(book => book.id));
     const conflicts = incoming.books.filter(book => currentIds.has(book.id));
-    let snapshotPath = null;
-    if (conflicts.length) {
-      const snapshotsDir = path.join(root, 'backups');
-      await fs.mkdir(snapshotsDir, { recursive: true });
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      snapshotPath = path.join(snapshotsDir, `Litora-pre-import-${stamp}-${crypto.randomUUID().slice(0, 8)}.zip`);
-      await exportZip(snapshotPath, { verify:false });
-    }
-
+    const restoreSettings = options.restoreSettings ?? (current.books.length === 0 || conflictStrategy === 'replace');
+    const repaired = new Map();
+    const skipped = [];
     const merged = new Map(current.books.map(book => [book.id, book]));
     const created = [];
     let extractedTotal = 0;
@@ -333,36 +321,46 @@ function createStore(root, options = {}) {
         book.sha256 = digest;
 
         const old = merged.get(book.id);
-        if (old && conflictStrategy === 'merge') {
-          const localPath = path.join(booksDir, old.file);
-          let localDigest = '';
-          let localValid = false;
-          if (old.sha256 && await exists(localPath)) {
-            localDigest = await sha256File(localPath);
-            localValid = localDigest === old.sha256;
-          }
-          if (localValid) {
-            await fs.unlink(destination);
-            book.file = old.file;
-            merged.set(book.id, mergeImportedBook(old, book, localDigest === digest));
-          } else {
-            book.file = newName;
-            merged.set(book.id, book);
-          }
-        } else {
-          book.file = newName;
+        book.file = newName;
+        if (!old) {
           merged.set(book.id, book);
+          continue;
         }
+        const localPath = path.join(booksDir, old.file);
+        const localDigest = await exists(localPath) ? await sha256File(localPath) : '';
+        const expected = old.sha256 || localDigest;
+        const sameContent = expected === digest && old.format === book.format;
+        const intact = localDigest && localDigest === expected;
+        if (!intact) {
+          if (!sameContent) {
+            throw new Error('Нельзя восстановить исходный файл для безопасного отката: ' + old.name);
+          }
+          repaired.set(old.id, { ...old, file: newName, sha256: digest });
+        }
+        if (conflictStrategy === 'replace') {
+          merged.set(book.id, book);
+          continue;
+        }
+        if (intact) await fs.unlink(destination);
+        if (!sameContent) {
+          // A reused ID is not proof that quotes refer to this document.
+          skipped.push(book.name);
+          continue;
+        }
+        const local = repaired.get(old.id) || { ...old, sha256: digest };
+        merged.set(book.id, mergeImportedBook(local, book));
       }
 
       const state = {
         version: 1,
         books: [...merged.values()],
-        settings: conflictStrategy === 'replace' ? cleanSettings(raw.settings) : current.settings
+        settings: restoreSettings ? cleanSettings(raw.settings) : current.settings
       };
+      const snapshotPath = conflicts.length || (restoreSettings && current.books.length)
+        ? await preImportSnapshot(current, repaired) : null;
       await write(state);
       generation++;
-      return { ...state, generation, conflicts: conflicts.length, snapshotPath };
+      return { ...state, generation, conflicts: conflicts.length, snapshotPath, skipped };
     } catch (err) {
       await Promise.all(created.map(p => fs.rm(p, { force: true })));
       throw err;

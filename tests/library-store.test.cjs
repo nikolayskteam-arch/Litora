@@ -306,3 +306,80 @@ test('preserves oversized legacy bookmarks and rejects only newly added over-lim
   tooLongNote.books[0].bookmarks = [{ id:'new-note', quote:'quote', note:'n'.repeat(8001) }];
   await assert.rejects(store.save(tooLongNote), /Заметка не может быть длиннее/);
 });
+
+for (const missing of [true, false]) {
+  test('merge repairs ' + (missing ? 'missing' : 'corrupt') + ' bytes and preserves a restorable copy of local edits', async t => {
+    const {dir, root, add, store} = await library(t);
+    const original = await add('novel.txt', 'chapter one');
+    const archive = path.join(dir,'archive.zip');
+    await store.exportZip(archive);
+    const local = await store.snapshot();
+    Object.assign(local.books[0], {progress:.78, position:780, lastRead:200,
+      bookmarks:[{id:'my-mark',quote:'one',note:'edited after backup'}]});
+    await store.save(local);
+    const source = path.join(root,'books',original.file);
+    if (missing) await fs.unlink(source);
+    else await fs.writeFile(source,'broken');
+    const result = await store.importZip(archive);
+    const next = await store.snapshot();
+    next.books[0].progress = .81;
+    await store.save(next);
+    const rollback = await library(t);
+    const restored = await rollback.store.importZip(result.snapshotPath);
+    for (const record of [result.books[0], restored.books[0]]) {
+      assert.equal(record.progress,.78);
+      assert.equal(record.bookmarks[0].note,'edited after backup');
+    }
+    for (const reader of [store,rollback.store]) {
+      assert.equal((await reader.readBook(original.id)).bytes.toString(),'chapter one');
+    }
+  });
+}
+
+test('newer archive cannot undo local progress, cleared notes or collection on merge', async t => {
+  const {dir,add,store} = await library(t);
+  await add('book.txt');
+  const state = await store.snapshot();
+  const file = path.join(dir,'archive.zip');
+  Object.assign(state.books[0],{lastRead:300,progress:.1,bookmarks:[{id:'mark',quote:'word',note:'old'}]});
+  await store.save(state);
+  await store.exportZip(file);
+  const local = {progress:.78,position:780,lastRead:200,status:'reading',favorite:true,collection:'Poetry'};
+  Object.assign(state.books[0],local);
+  state.books[0].bookmarks[0].note = '';
+  await store.save(state);
+  const result = await store.importZip(file);
+  for (const [key,value] of Object.entries(local)) assert.equal(result.books[0][key],value);
+  assert.equal(result.books[0].bookmarks[0].note,'');
+});
+
+test('restore settings by default on a fresh profile and honor explicit opt-out',async t=>{
+  const {store,dir,add} = await library(t);
+  await add('book.txt');
+  await store.save({...await store.snapshot(),settings:{theme:'sepia',fontSize:26}});
+  const file = path.join(dir,'archive.zip');
+  await store.exportZip(file);
+  const first = await library(t), second = await library(t);
+  assert.equal((await first.store.inspectImportZip(file)).empty,true);
+  assert.equal((await first.store.importZip(file)).settings.fontSize,26);
+  assert.equal((await second.store.importZip(file,{restoreSettings:false})).settings.theme,'dark');
+  assert.equal((await second.store.importZip(file,{restoreSettings:true})).settings.theme,'sepia');
+});
+
+test('a different document with the same id is skipped and cannot supply rollback bytes',async t=>{
+  const {store,dir,root,add} = await library(t);
+  const book = await add('local.txt');
+  const file = path.join(dir,'other.zip');
+  const zip = new JSZip();
+  zip.file('library.json',JSON.stringify({books:[{id:book.id,file:'other.txt',name:'other.txt',bookmarks:[{quote:'other'}]}]}));
+  zip.file('books/other.txt','another edition');
+  await fs.writeFile(file,await zip.generateAsync({type:'nodebuffer'}));
+  const result = await store.importZip(file);
+  assert.deepEqual(result.skipped,['other.txt']);
+  assert.deepEqual(result.books[0].bookmarks,[]);
+  await fs.unlink(path.join(root,'books',book.file));
+  const before = await store.snapshot();
+  await assert.rejects(store.importZip(file),/отката/);
+  assert.deepEqual(await store.snapshot(),before);
+  assert.deepEqual(await fs.readdir(path.join(root,'books')),[]);
+});

@@ -48,6 +48,13 @@ jobs:
           node-version: '22'
           cache: npm
 
+      - name: Read portable version
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric release version' }
+          "LITORA_VERSION=$version" >> $env:GITHUB_ENV
+
       - name: Install dependencies
         run: npm ci
 
@@ -59,7 +66,7 @@ jobs:
 
       - name: Test packaged Windows reader
         shell: pwsh
-        run: ./scripts/windows-smoke.ps1 -Executable (Get-Item release-1.10.1/*.exe).FullName
+        run: ./scripts/windows-smoke.ps1 -Executable (Get-Item "release-$env:LITORA_VERSION/*.exe").FullName
 
       - name: Stress-test EPUB chapters and CFI bookmarks in Chromium
         shell: pwsh
@@ -71,7 +78,7 @@ jobs:
       - name: Upload Litora EXE
         uses: actions/upload-artifact@v4
         with:
-          name: Litora-1.10.1-Portable-Windows-x64
-          path: release-1.10.1/*.exe
+          name: Litora-${{ env.LITORA_VERSION }}-Portable-Windows-x64
+          path: release-${{ env.LITORA_VERSION }}/*.exe
           if-no-files-found: error
           retention-days: 30

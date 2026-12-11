@@ -1,3 +1,10 @@
+## 1.10.2 — restore and reader fixes
+- Preserve local positions, collections, favorites and notes on merge. Validate rollback files and use verified archive bytes when repairing missing or damaged copies. Skip unrelated documents with reused IDs.
+- Offer an independent choice to restore reading preferences, enabled by default for an empty library.
+- Reload evicted PDF text layers for bookmarks, restore their highlights and search across adjacent runs.
+- Replace the unsupported note prompt with the existing dialog, including cancellation, clearing and re-adding notes.
+- Guard EPUB Home and End across book changes, seek relative to the correct section before indexing and cache TOC lookups.
+
 ## 1.10.1 — reader controls and EPUB navigation fixes
 - Removed global smooth scrolling from epub.js's manager container. Chapter navigation and wheel input now remain immediate instead of being interrupted by overlapping CSS animations.
 - Forwarded wheel input from EPUB iframes with instant scrolling while preserving configured speed; pointer and touch interaction now pauses automatic scrolling.

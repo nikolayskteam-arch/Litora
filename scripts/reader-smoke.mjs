@@ -79,10 +79,10 @@ async function epub2Large() {
 }
 
 function pdf() {
-  const items = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Count 2 /Kids [3 0 R 5 0 R] >>'];
-  for (const index of [1, 2]) {
-    const draw = `BT /F1 14 Tf 50 700 Td (Page ${index} shared quote) Tj ET`;
-    items.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 7 0 R >> >> /Contents ${index * 2 + 2} 0 R >>`,
+  const items = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Count 5 /Kids [3 0 R 5 0 R 7 0 R 9 0 R 11 0 R] >>'];
+  for (const index of [1, 2, 3, 4, 5]) {
+    const draw = `BT /F1 14 Tf 50 700 Td (Page ${index} ${index === 1 || index === 5 ? 'shared quote' : 'other'}) Tj ET`;
+    items.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 13 0 R >> >> /Contents ${index * 2 + 2} 0 R >>`,
       `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`);
   }
   items.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
@@ -92,7 +92,7 @@ function pdf() {
     offsets.push(file.length);
     file += `${i + 1} 0 obj\n${item}\nendobj\n`;
   }
-  return Buffer.from(file + `xref\n0 8\n0000000000 65535 f \n${offsets.slice(1).map(n => String(n).padStart(10,'0') + ' 00000 n \n').join('')}trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n${file.length}\n%%EOF`);
+  return Buffer.from(file + `xref\n0 14\n0000000000 65535 f \n${offsets.slice(1).map(n => String(n).padStart(10,'0') + ' 00000 n \n').join('')}trailer\n<< /Size 14 /Root 1 0 R >>\nstartxref\n${file.length}\n%%EOF`);
 }
 
 async function fixtures() {
@@ -256,6 +256,24 @@ try {
   await page.click('#bookmark-confirm');
   await page.click('[data-panel="bookmarks"]');
   assert.match(await page.locator('.bookmark-quote').innerText(),/Искомая цитата/);
+  await page.click('.bookmark-note summary');
+  await page.click('[data-edit-bookmark]');
+  assert.equal(await page.inputValue('#bookmark-note'), 'Заметка');
+  await page.fill('#bookmark-note','отменить');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.textContent('.bookmark-note p'), 'Заметка');
+  for (const note of ['Строка 1\\nСтрока 2', '', 'Повторная заметка']) {
+    const details = page.locator('.bookmark-note summary');
+    if (await details.count() && !(await page.locator('[data-edit-bookmark]').isVisible())) await details.click();
+    await page.click('[data-edit-bookmark]');
+    await page.fill('#bookmark-note', note);
+    await page.click('#bookmark-confirm');
+    await page.waitForFunction(value => {
+      const marks = window.savedBooks.find(b => b.format === 'html').bookmarks;
+      return marks.length === 1 && marks[0].note === value && !document.querySelector('#bookmark-modal').open;
+    },note);
+  }
+  console.log('PASS note editor, cancel, multiline, clear and re-add');
   await page.click('.bookmark-body');
   await search('здесь'); await footer('Совпадение 1 из 1');
   console.log('PASS HTML, cross-node search, next result and quote bookmark');
@@ -304,13 +322,17 @@ try {
   await opened('cbz'); assert.equal(await page.locator('.comic-page').count(),2);
   assert.equal(await page.locator('.toc-item').count(), 2);
   console.log('PASS CBZ pages');
-  await opened('pdf'); assert.equal(await page.locator('.pdf-page').count(),2);
+  await opened('pdf'); assert.equal(await page.locator('.pdf-page').count(),5);
   await search('shared quote'); await footer('Совпадение 1 из 2');
   await page.click('#search-next'); await footer('Совпадение 2 из 2');
   await page.click('#selection-save'); await page.click('#bookmark-confirm');
-  await page.click('[data-panel="bookmarks"]'); await page.click('.bookmark-body');
-  assert.equal(await page.evaluate(() => getSelection().anchorNode.parentElement.closest('.pdf-page').dataset.page), '2');
-  assert.ok(await page.locator('.pdf-page span').first().evaluate(s => parseFloat(getComputedStyle(s).fontSize) > 10));
+  await page.fill('#book-search', '');
+  await page.evaluate(() => document.querySelector('#reader-viewport').scrollTo({top:0,behavior:'instant'}));
+  await page.waitForFunction(() => !document.querySelector('.pdf-page[data-page="5"] .pdf-text-layer span'));
+  await page.click('[data-panel="bookmarks"]');
+  await page.click('.bookmark-body');
+  await page.waitForFunction(() => getSelection().anchorNode?.parentElement?.closest('.pdf-page')?.dataset.page === '5');
+  assert.ok(await page.locator('.pdf-page[data-page="5"] span').first().evaluate(s => parseFloat(getComputedStyle(s).fontSize) > 10));
   console.log('PASS PDF, worker, text layer, page-specific duplicate quote');
   await page.click('[data-panel="toc"]');
   await opened('epub','Тест EPUB');
