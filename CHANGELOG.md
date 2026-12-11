@@ -1,3 +1,9 @@
+## 1.11.0 — My Library
+- Open the sidebar library heading to browse a grid or list, search and filter the full library and change favorites.
+- Return to the same reader and pause reading time while browsing. Keep the query, filters and list position for the session.
+- Add books without leaving the catalog. Show recoverable errors for unreadable files and rejected saves.
+- Add catalog checks with 1,000 synthetic records, two window sizes, three themes and a real Chromium layout.
+
 ## 1.10.2 — restore and reader fixes
 - Preserve local positions, collections, favorites and notes on merge. Validate rollback files and use verified archive bytes when repairing missing or damaged copies. Skip unrelated documents with reused IDs.
 - Offer an independent choice to restore reading preferences, enabled by default for an empty library.

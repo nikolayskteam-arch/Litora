@@ -68,6 +68,20 @@ jobs:
         shell: pwsh
         run: ./scripts/windows-smoke.ps1 -Executable (Get-Item "release-$env:LITORA_VERSION/*.exe").FullName
 
+      - name: Check library interactions in Chromium
+        shell: pwsh
+        run: |
+          $env:LITORA_CHROMIUM = (Get-Command chrome.exe -ErrorAction SilentlyContinue).Source
+          if (-not $env:LITORA_CHROMIUM) { $env:LITORA_CHROMIUM = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" }
+          node scripts/library-smoke.mjs
+
+      - name: Upload library previews with synthetic books
+        uses: actions/upload-artifact@v4
+        with:
+          name: Litora-library-previews
+          path: catalog-previews/*.png
+          retention-days: 7
+
       - name: Stress-test EPUB chapters and CFI bookmarks in Chromium
         shell: pwsh
         run: |

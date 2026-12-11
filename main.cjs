@@ -110,7 +110,7 @@ function installMenu() {
     {
       label: 'Чтение',
       submenu: [
-        { label: 'Поиск в книге', accelerator: 'CmdOrCtrl+F', click: () => sendMenuAction('focus-search') },
+        { label: 'Поиск', accelerator: 'CmdOrCtrl+F', click: () => sendMenuAction('focus-search') },
         { label: 'Создать закладку', accelerator: 'CmdOrCtrl+D', click: () => sendMenuAction('add-bookmark') },
         { label: 'Настройки чтения', click: () => sendMenuAction('open-settings') },
         { label: 'Полный экран', accelerator: 'F11', click: () => sendMenuAction('toggle-fullscreen') }

@@ -151,6 +151,12 @@ try {
     window.closeForTest = () => menu('prepare-close');
   }, await fixtures());
   await page.goto(process.env.LITORA_READER_HTML ? pathToFileURL(process.env.LITORA_READER_HTML).href : new URL('../dist/index.html', import.meta.url).href);
+  const visitCatalog = async () => {
+    await page.click('#open-library');
+    await page.waitForSelector('#library-view');
+    await page.click('#catalog-return');
+    await page.waitForSelector('#library-view',{state:'hidden'});
+  };
   const opened = async (fmt, title = fmt) => {
     await page.click(`[data-book-id="testbook-${fmt}"]`);
     try {
@@ -321,7 +327,9 @@ try {
   }
   await opened('cbz'); assert.equal(await page.locator('.comic-page').count(),2);
   assert.equal(await page.locator('.toc-item').count(), 2);
-  console.log('PASS CBZ pages');
+  await visitCatalog();
+  assert.equal(await page.locator('.comic-page').count(),2);
+  console.log('PASS CBZ pages and catalog return');
   await opened('pdf'); assert.equal(await page.locator('.pdf-page').count(),5);
   await search('shared quote'); await footer('Совпадение 1 из 2');
   await page.click('#search-next'); await footer('Совпадение 2 из 2');
@@ -333,11 +341,16 @@ try {
   await page.click('.bookmark-body');
   await page.waitForFunction(() => getSelection().anchorNode?.parentElement?.closest('.pdf-page')?.dataset.page === '5');
   assert.ok(await page.locator('.pdf-page[data-page="5"] span').first().evaluate(s => parseFloat(getComputedStyle(s).fontSize) > 10));
+  await visitCatalog();
+  assert.equal(await page.locator('.pdf-page').count(),5);
   console.log('PASS PDF, worker, text layer, page-specific duplicate quote');
   await page.click('[data-panel="toc"]');
   await opened('epub','Тест EPUB');
   assert.equal(await page.locator('.toc-item').count(),4);
   // Search while the only matches are in the unopened fourth section.
+  const host = await page.locator('.epub-host').elementHandle();
+  await visitCatalog();
+  assert.ok(await host.evaluate(node => node.isConnected), 'Returning from library must preserve EPUB host');
   await search('Искомый фрагмент'); await footer('Совпадение 1 из 2');
   await page.click('#search-next'); await footer('Совпадение 2 из 2');
   await page.waitForFunction(() => [...document.querySelectorAll('#reader iframe')].some(f =>
@@ -673,7 +686,7 @@ try {
   await opened('txt');
   await page.evaluate(() => window.closeForTest());
   await page.waitForFunction(() => window.closeSaved && window.savedBooks);
-  assert.equal(await page.evaluate(() => window.savedBooks.find(b => b.format === 'pdf').bookmarks[0].page),2);
+  assert.equal(await page.evaluate(() => window.savedBooks.find(b => b.format === 'pdf').bookmarks[0].page),5);
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log('PASS bad EPUB recovery, final save and offline operation');

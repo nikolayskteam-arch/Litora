@@ -15,7 +15,19 @@
         <div class="brand-copy"><div class="brand-name">LITORA</div><div class="brand-sub">PERSONAL LIBRARY</div></div>
       </div>
       <button class="add-book-btn" id="add-book"><span>＋</span> Добавить книги</button>
-      <div class="side-label-row"><span>МОЯ БИБЛИОТЕКА</span><span class="count-pill" id="library-count">0</span></div>
+      <button type="button" class="side-label-row" id="open-library" aria-pressed="false" aria-controls="library-view" disabled>
+        <span>Моя библиотека</span><span class="count-pill" id="library-count">0</span>
+      </button>
+      <div id="library-save-error" role="alert" hidden>
+        <span id="library-error-detail"></span>
+        <button class="catalog-action" id="retry-library">Повторить</button>
+      </div>
+      <nav id="library-facets" aria-label="Фильтры библиотеки" hidden>
+        <div id="catalog-status" role="group" aria-label="Статус книги"></div>
+        <button id="catalog-favorite" aria-pressed="false"><span>Избранное</span><span id="favorite-count"></span></button>
+        <h2>Коллекции</h2>
+        <div id="catalog-collections" role="group" aria-label="Коллекция"></div>
+      </nav>
       <div class="library-tools">
         <input id="library-filter" type="search" placeholder="Поиск по библиотеке">
         <select id="library-sort" aria-label="Сортировка">
@@ -43,7 +55,7 @@
       </div>
     </aside>
 
-    <main class="main-area">
+    <main class="main-area" id="reader-view">
       <header class="topbar">
         <div class="book-heading">
           <div class="crumb" id="book-author">ТВОЯ ЛИЧНАЯ БИБЛИОТЕКА</div>
@@ -86,7 +98,7 @@
       </section>
 
       <footer class="reader-footer">
-        <div class="footer-left"><span class="footer-format" id="footer-format">LITORA 1.10.2</span><span id="footer-status">Готова к чтению</span></div>
+        <div class="footer-left"><span class="footer-format" id="footer-format">LITORA 1.11.0</span><span id="footer-status">Готова к чтению</span></div>
         <div class="progress-group">
           <span id="progress-label">0%</span>
           <div class="progress-track" id="progress-track" role="slider" tabindex="-1" aria-label="Позиция в книге" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%" aria-disabled="true"><div class="progress-value" id="progress-value"></div></div>
@@ -94,6 +106,45 @@
         </div>
       </footer>
     </main>
+
+    <section id="library-view" aria-labelledby="catalog-title" hidden>
+      <header class="catalog-header">
+        <h1 id="catalog-title">Моя библиотека</h1>
+        <button id="catalog-return" class="catalog-action">К чтению</button>
+      </header>
+      <div class="catalog-tools">
+        <label class="catalog-search">
+          <svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+          <input id="catalog-query" type="search" aria-label="Поиск по библиотеке" placeholder="Название, автор или файл">
+          <kbd>Ctrl F</kbd>
+        </label>
+        <select id="catalog-format" aria-label="Формат книги"></select>
+        <select id="catalog-sort" aria-label="Сортировка каталога"></select>
+      </div>
+      <div class="catalog-actions">
+        <span id="catalog-count" role="status"></span>
+        <button id="catalog-reset" hidden>Сбросить фильтры</button>
+        <div class="catalog-modes" role="group" aria-label="Вид каталога">
+          <button data-layout="grid" aria-pressed="true"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 14 14" fill="currentColor"><path d="M0 0h6v6H0zM8 0h6v6H8zM0 8h6v6H0zM8 8h6v6H8z"/></svg>Сетка</button>
+          <button data-layout="list" aria-pressed="false"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" stroke-width="2"><path d="M0 2h14M0 7h14M0 12h14"/></svg>Список</button>
+        </div>
+      </div>
+      <div class="catalog-notice" id="catalog-message" hidden>
+        <span role="status" id="catalog-feedback"></span>
+        <button class="catalog-action" id="catalog-retry" hidden>Повторить</button>
+      </div>
+      <div id="catalog-scroller" tabindex="0" aria-label="Результаты поиска">
+        <ul id="catalog-results" data-layout="grid" aria-label="Книги"></ul>
+        <button id="catalog-more" class="catalog-action" hidden>Показать ещё</button>
+        <div id="catalog-empty" hidden>
+          <h2 id="empty-title"></h2>
+          <p id="empty-hint"></p>
+          <button class="catalog-action" id="empty-add">Добавить книги</button>
+          <button class="catalog-action" id="empty-import">Импорт библиотеки</button>
+          <button class="catalog-action" id="empty-reset">Сбросить фильтры</button>
+        </div>
+      </div>
+    </section>
   </div>
 
   <dialog class="modal" id="bookmark-modal">
@@ -141,9 +192,9 @@
 
   <dialog class="modal" id="about-modal">
     <form method="dialog">
-      <div class="modal-head"><div><div class="modal-kicker">PERSONAL LIBRARY & READING STUDIO</div><h2>Litora 1.10.2</h2></div><button class="modal-x" value="close">×</button></div>
+      <div class="modal-head"><div><div class="modal-kicker">PERSONAL LIBRARY & READING STUDIO</div><h2>Litora 1.11.0</h2></div><button class="modal-x" value="close">×</button></div>
       <p class="about-copy">Твоя библиотека. Твои правила чтения. Litora хранит книги, прогресс, закладки и заметки, чтобы ты мог продолжать чтение с того места, где остановился.</p>
-      <div class="about-meta"><span>Версия <b id="about-version">1.10.2</b></span></div>
+      <div class="about-meta"><span>Версия <b id="about-version">1.11.0</b></span></div>
       <div class="modal-actions"><button class="primary-button" value="close">Понятно</button></div>
     </form>
   </dialog>

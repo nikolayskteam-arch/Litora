@@ -6,7 +6,8 @@ Litora is a local-first desktop ebook library and reader for Windows. The applic
 
 ## Features
 
-- Local ebook library and file management.
+- Open **Моя библиотека** from the sidebar for a cover grid or list. Search by title, author or file, filter by collection, format, status and favorites, and load more books in batches of 48.
+- While browsing, Ctrl+F focuses the catalog search. Esc clears the query first and then returns to reading. Ctrl+O adds books without opening them. The current book stays mounted and reading time is paused.
 - EPUB reading with table of contents, search, bookmarks, quotations and reading-position restoration.
 - Immediate approximate EPUB progress that becomes CFI-accurate after background indexing; the existing progress bar also supports click-and-drag seeking.
 - Configurable wheel speed, smooth keyboard navigation and automatic scrolling.
@@ -38,7 +39,7 @@ Build the portable Windows executable:
 npm run dist:win
 ```
 
-The packaged executable is written to `release-1.10.2/`.
+The packaged executable is written to `release-1.11.0/`.
 
 ## Repository layout
 
