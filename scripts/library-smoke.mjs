@@ -24,7 +24,7 @@ async function createPage(size) {
       status:['reading','reading','unread','finished'][i%4], favorite:i%3===0,
       progress:[.64,.21,0,1][i%4], addedAt:10000-i, lastRead:i===0 ? 20000 : 0, readingSeconds:0
     }));
-    if (count) initial.at(-1).title = '<em>Последняя</em> ' + 'длинное название '.repeat(16);
+    if (count > titles.length) initial.at(-1).title = '<em>Последняя</em> ' + 'длинное название '.repeat(16);
     let menu, importCount = 0;
     window.reads = [];
     window.litora = {
@@ -99,6 +99,7 @@ try {
   await small.click('#open-library');
   await small.click('button[data-layout="list"]');
   await small.fill('#catalog-query','Орбита');
+  assert.equal(await small.locator('.catalog-card').count(),1);
   await small.click('.catalog-options');
   await small.click('#catalog-delete');
   assert.equal(await small.evaluate(() => document.activeElement.id),'delete-cancel');
