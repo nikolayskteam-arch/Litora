@@ -1,0 +1,33 @@
+name: Measure reader wheel on Windows
+on:
+  pull_request:
+    branches: ['feat/library-and-reader-fixes']
+    paths:
+      - '.github/workflows/diagnose-wheel.yml'
+      - 'scripts/wheel-*.mjs'
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.head_ref == 'qa/wheel-performance-1.11'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Measure real Electron renderer and local IPC
+        run: node scripts/wheel-diagnostic.mjs electron
+      - name: Compare standalone Chrome with synthetic IPC
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $env:LITORA_CHROMIUM = (Get-Command chrome.exe -ErrorAction SilentlyContinue).Source
+          if (-not $env:LITORA_CHROMIUM) { $env:LITORA_CHROMIUM = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" }
+          node scripts/wheel-diagnostic.mjs chrome
