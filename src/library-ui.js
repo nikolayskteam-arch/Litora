@@ -50,7 +50,13 @@ function card(book, currentId) {
   star.title = (book.favorite ? 'Убрать из избранного' : 'В избранное') + ' · ' + name;
   star.setAttribute('aria-label',star.title);
   star.setAttribute('aria-pressed',String(Boolean(book.favorite)));
-  item.append(open,star);
+  const actions = element('button','catalog-options','⋯');
+  actions.dataset.actions = book.id;
+  actions.title = 'Действия с книгой «' + name + '»';
+  actions.setAttribute('aria-label',actions.title);
+  actions.setAttribute('aria-controls','book-actions');
+  actions.setAttribute('aria-expanded','false');
+  item.append(open,star,actions);
   return item;
 }
 
@@ -65,19 +71,43 @@ function facetButton(name, count, value, active) {
 
 // Keep filters, focus and scroll anchors in this window only. No library data
 // is duplicated here, and browsing a card never requests the book's bytes.
-export function createLibraryView({ books, currentId, open, favorite, add, importZip, back }) {
+export function createLibraryView({ books, currentId, open, favorite, remove, add, importZip, back }) {
   const query = byId('catalog-query'), sort = byId('catalog-sort'), format = byId('catalog-format');
   const scroller = byId('catalog-scroller'), list = byId('catalog-results'), more = byId('catalog-more');
   const statusGroup = byId('catalog-status'), collections = byId('catalog-collections');
   const favorites = byId('catalog-favorite'), retry = byId('catalog-retry');
   const filters = { status:'', collection:null, favorite:false };
   const modes = [...document.querySelectorAll('.catalog-modes button')];
-  let limit = PAGE_SIZE, anchor = null;
+  let limit = PAGE_SIZE, anchor = null, matches = [];
+  let trigger;
+  const actions = byId('book-actions');
+  function closeActions() {
+    actions.hidePopover();
+    trigger?.setAttribute('aria-expanded','false');
+  }
+  actions.addEventListener('toggle', () => {
+    if (!actions.matches(':popover-open')) trigger?.setAttribute('aria-expanded','false');
+  });
+  actions.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeActions();
+      trigger?.focus({preventScroll:true});
+    }
+  });
+  byId('catalog-delete').onclick = () => {
+    closeActions();
+    trigger.focus({preventScroll:true});
+    remove(trigger.dataset.actions);
+  };
+  scroller.addEventListener('scroll', closeActions, { passive:true });
+  window.addEventListener('resize',closeActions);
   sort.replaceChildren(...[...byId('library-sort').options].map(option => option.cloneNode(true)));
 
-  function remember() {
+  function remember(except = null) {
     const top = scroller.getBoundingClientRect().top;
-    const first = [...list.children].find(node => node.getBoundingClientRect().bottom > top);
+    const first = [...list.children].find(node => node.dataset.id !== except && node.getBoundingClientRect().bottom > top);
     anchor = first && { id:first.dataset.id, offset:first.getBoundingClientRect().top - top };
   }
   function restore() {
@@ -108,7 +138,7 @@ export function createLibraryView({ books, currentId, open, favorite, add, impor
       scroller.scrollTop = 0;
       anchor = null;
     }
-    const matches = results();
+    matches = results();
     const total = books().length;
     const keep = revealId || anchor?.id;
     const index = keep ? matches.findIndex(book => book.id === keep) : -1;
@@ -181,6 +211,18 @@ export function createLibraryView({ books, currentId, open, favorite, add, impor
   list.addEventListener('click',async event => {
     const button = event.target.closest('button');
     if (!button) return;
+    if (button.dataset.actions) {
+      closeActions();
+      trigger = button;
+      actions.showPopover();
+      const bounds = button.getBoundingClientRect();
+      actions.style.left = Math.max(8, bounds.right - actions.offsetWidth) + 'px';
+      actions.style.top = (bounds.bottom + actions.offsetHeight + 8 < innerHeight ?
+        bounds.bottom + 5 : bounds.top - actions.offsetHeight - 5) + 'px';
+      button.setAttribute('aria-expanded','true');
+      byId('catalog-delete').focus({preventScroll:true});
+      return;
+    }
     if (button.dataset.open) { open(button.dataset.open); return; }
     if (!button.dataset.star) return;
     const index = [...list.children].indexOf(button.closest('li'));
@@ -188,22 +230,43 @@ export function createLibraryView({ books, currentId, open, favorite, add, impor
     button.disabled = true;
     await favorite(button.dataset.star);
     if (byId('library-view').hidden) return;
-    refresh();
+    const book = books().find(b => b.id === button.dataset.star);
+    if (!book || !button.isConnected) return;
+    const updated = card(book,currentId()).querySelector('[data-star]');
+    if (filters.favorite && !book.favorite) refresh();
+    else {
+      byId('favorite-count').textContent = books().filter(b => b.favorite).length;
+      button.replaceWith(updated);
+    }
     const next = list.children[Math.min(index,list.children.length - 1)];
     (next?.querySelector('[data-star]') || byId('empty-reset')).focus({preventScroll:true});
   });
   more.onclick = () => {
     const start = limit;
-    remember();
     limit += PAGE_SIZE;
-    render();
+    const batch = document.createDocumentFragment();
+    for (const book of matches.slice(start, limit)) batch.append(card(book, currentId()));
+    list.append(batch);
+    more.hidden = limit >= matches.length;
     list.children[start]?.querySelector('button').focus();
   };
   byId('catalog-return').onclick = back;
   byId('catalog-reset').onclick = byId('empty-reset').onclick = () => reset();
   byId('empty-add').onclick = add;
   byId('empty-import').onclick = importZip;
-  return { refresh, remember, message, added,
+  function removed(id) {
+    closeActions();
+    const index = matches.findIndex(b => b.id === id);
+    remember(id);
+    const collection = filters.collection;
+    const previousFormat = format.value;
+    refresh();
+    const cleared = collection !== filters.collection || previousFormat !== format.value;
+    message(cleared ? 'Пустой фильтр сброшен.' : '');
+    const next = list.children[Math.max(0, Math.min(index, list.children.length - 1))];
+    (next?.querySelector('[data-actions]') || byId(books().length ? 'empty-reset' : 'empty-add')).focus({preventScroll:true});
+  }
+  return { refresh, remember, message, added, removed,
     focus:() => query.focus(),
     escape() {
       if (!query.value) return back();

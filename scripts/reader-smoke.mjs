@@ -145,7 +145,7 @@ try {
       getInitialData: async () => ({ books:structuredClone(books), generation:0, settings:{}, version:'test' }),
       rendererReady: async () => {}, onMenuAction: fn => { menu = fn; },
       readBook: async id => ({ bytes: Uint8Array.from(data[id.slice(9)]) }),
-      saveState: async s => { books = structuredClone(s.books); window.savedBooks = books; return true; },
+      saveState: async s => { for (const edit of s.books) Object.assign(books.find(b => b.id === edit.id), structuredClone(edit)); window.savedBooks = books; return true; },
       closeReady: async () => { window.closeSaved = true; }
     };
     window.closeForTest = () => menu('prepare-close');

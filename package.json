@@ -1,6 +1,6 @@
 {
   "name": "litora-desktop",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "private": true,
   "description": "Litora — private portable desktop ebook library and reader",
   "main": "main.cjs",
@@ -12,7 +12,7 @@
     "dist:win": "npm run build && electron-builder --win portable --x64",
     "dist:win:dir": "npm run build && electron-builder --win dir --x64",
     "test": "node --test",
-    "check": "node --check src/main.js && node --check src/library-view.js && node --check src/library-ui.js && node --check src/text-anchor.js && node --check src/rtf-bytes.js && node --check scripts/library-smoke.mjs && node --check scripts/reader-smoke.mjs && node --check src/epub-navigation.js && node --check src/epub-render-options.js && node --check src/epub-scroll.js && node --check src/epub-progress.js && node --check src/rtf.js && node --check src/text-decoding.js && node --check main.cjs && node --check preload.cjs && node --check storage-utils.cjs && node --check vite.config.mjs && node --check library-store.cjs && node --check src/search.js && node --test",
+    "check": "node --check src/main.js && node --check src/sidebar.js && node --check src/scroll-motion.js && node --check src/save-queue.js && node --check scripts/wheel-diagnostic.mjs && node --check scripts/wheel-costs.mjs && node --check scripts/wheel-books.mjs && node --check src/library-view.js && node --check src/library-ui.js && node --check src/text-anchor.js && node --check src/rtf-bytes.js && node --check scripts/library-smoke.mjs && node --check scripts/reader-smoke.mjs && node --check src/epub-navigation.js && node --check src/epub-render-options.js && node --check src/epub-scroll.js && node --check src/epub-progress.js && node --check src/rtf.js && node --check src/text-decoding.js && node --check main.cjs && node --check preload.cjs && node --check storage-utils.cjs && node --check vite.config.mjs && node --check library-store.cjs && node --check src/search.js && node --test",
     "test:reader": "npm run build && node scripts/library-smoke.mjs && node scripts/reader-smoke.mjs"
   },
   "dependencies": {
@@ -40,7 +40,7 @@
     "productName": "Litora",
     "asar": true,
     "directories": {
-      "output": "release-1.11.0",
+      "output": "release-1.12.0",
       "buildResources": "assets"
     },
     "files": [

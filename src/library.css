@@ -127,3 +127,42 @@ body.in-library :is(.library-tools,.book-list,.side-tabs,.side-panel) { display:
   .catalog-search kbd { display:none; }
   [data-layout=list] .catalog-open { grid-template-columns:36px minmax(0,1fr) 48px 80px 17%; gap:8px; }
 }
+
+#library-view .catalog-options {
+  position:absolute; width:30px; height:30px; border-radius:7px; padding:0;
+  border:1px solid transparent; font:bold 18px/1 system-ui; color:var(--muted); background:none;
+}
+[data-layout=grid] .catalog-options { right:7px; top:7px; background:#0b1019d9!important; color:white!important; }
+[data-layout=list] .catalog-options { right:5px; top:calc(50% - 15px); }
+[data-layout=list] .catalog-star { right:38px; }
+[data-layout=list] .catalog-open { padding-right:78px; }
+#library-view .catalog-options:is(:hover,[aria-expanded=true]) { border-color:var(--gold); color:var(--gold); }
+#book-actions {
+  inset:auto; margin:0; padding:5px; border:1px solid var(--line); background:var(--sidebar);
+  border-radius:10px; box-shadow:var(--shadow);
+}
+#book-actions button { padding:10px 14px; color:var(--text); background:transparent; border:0; border-radius:6px; }
+#book-actions button:hover, #book-actions button:focus-visible { background:var(--panel-2); outline:1px solid var(--gold); }
+#delete-confirm { border:0; padding:11px 16px; border-radius:7px; background:#ad373a; color:white; font-weight:600; }
+#delete-modal :is(h2,p) { overflow-wrap:anywhere; }
+#delete-error, #delete-warning { color:var(--gold); }
+#undo-panel:not([hidden]) {
+  margin:0 12px 8px; padding:10px 12px; background:var(--panel-2); color:var(--text);
+  border-radius:8px; display:grid; gap:4px; font-size:12px;
+}
+#removed-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#undo-delete { width:fit-content; color:var(--gold); background:none; padding:2px 0; border:0; font-weight:600; }
+#undo-delete:hover { text-decoration:underline; }
+@keyframes enter-view { from { opacity:.15; transform:translateY(5px); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion:no-preference) {
+  .smooth-scroll :is(#library-view:not([hidden]),.modal[open],#book-actions:popover-open,#undo-panel:not([hidden])) {
+    animation:enter-view 150ms ease-out;
+  }
+  .smooth-scroll #reader-view:not([inert]) { transition:opacity 140ms ease-out; }
+  .smooth-scroll :is(.catalog-star,.catalog-options,.catalog-action,.catalog-modes button) {
+    transition:background-color .12s, color .12s, border-color .12s;
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  *, *::before, *::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; }
+}

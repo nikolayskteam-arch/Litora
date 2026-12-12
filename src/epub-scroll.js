@@ -6,9 +6,11 @@
  */
 import { isEpubPaginatedFlow } from './epub-navigation.js';
 
+import { createScrollMotion, handleWheel } from './scroll-motion.js';
+
 const attachedDocuments = new WeakMap();
 
-export function attachEpubWheelForwarding(rendition, view, getSettings = () => ({}), onUserScroll = () => {}) {
+export function attachEpubWheelForwarding(rendition, view, getSettings = () => ({}), onUserScroll = () => {}, motion = createScrollMotion()) {
   const doc = view?.contents?.document || view?.iframe?.contentDocument;
   if (!doc || typeof doc.addEventListener !== 'function') return false;
   if (attachedDocuments.has(doc)) return true;
@@ -21,20 +23,7 @@ export function attachEpubWheelForwarding(rendition, view, getSettings = () => (
     const flow = rendition?.settings?.flow || manager.settings?.flow;
     const horizontal = isEpubPaginatedFlow(flow, manager.isPaginated) &&
       (flow === 'paginated' || manager.settings?.axis === 'horizontal');
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2
-      ? Math.max(1, horizontal ? container.clientWidth : container.clientHeight) : 1;
-    const dx = (Number(event.deltaX) || 0) * unit;
-    const dy = (Number(event.deltaY) || 0) * unit;
-    if (dx === 0 && dy === 0) return;
-    onUserInteraction();
-    const settings = getSettings?.() || {};
-    const requestedSpeed = Number(settings.scrollSpeed);
-    const speed = Number.isFinite(requestedSpeed) ? Math.max(.25, Math.min(3, requestedSpeed)) : 1;
-    event.preventDefault?.();
-    if (horizontal) {
-      const delta = Math.abs(dx) > Math.abs(dy) ? dx : dy;
-      container.scrollBy({ left:delta * speed, behavior:'instant' });
-    } else container.scrollBy({ left:dx * speed, top:dy * speed, behavior:'instant' });
+    handleWheel(event, container, horizontal, getSettings() || {}, onUserScroll, motion);
   };
   doc.addEventListener('wheel', handler, { passive:false });
   doc.addEventListener('pointerdown', onUserInteraction, { passive:true });

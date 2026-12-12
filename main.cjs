@@ -177,7 +177,8 @@ async function start() {
   });
   handle('books:read', id => store.readBook(id));
   handle('state:save', payload => store.save(payload));
-  handle('books:delete', id => store.remove(id));
+  handle('books:delete', (id, generation) => Number.isInteger(generation) && store.remove(id, generation, true));
+  handle('books:restore', (token, generation) => store.restoreRemoved(token, generation));
   handle('backup:export', async () => {
     const result = await dialog.showSaveDialog(mainWindow, {
       title: 'Экспорт библиотеки Litora',

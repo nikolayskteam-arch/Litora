@@ -3,7 +3,7 @@ name: Build Litora Portable for Windows
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main]
+    branches: [main, 'feat/library-and-reader-fixes']
     paths:
       - 'main.cjs'
       - 'preload.cjs'
@@ -96,3 +96,27 @@ jobs:
           path: release-${{ env.LITORA_VERSION }}/*.exe
           if-no-files-found: error
           retention-days: 30
+
+  motion:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        renderer: [electron, chrome]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Check wheel distance, chapter alignment and automatic motion
+        shell: pwsh
+        run: |
+          $env:LITORA_CHROMIUM = (Get-Command chrome.exe -ErrorAction SilentlyContinue).Source
+          if (-not $env:LITORA_CHROMIUM) { $env:LITORA_CHROMIUM = "$env:ProgramFiles\Google\Chrome\Application\chrome.exe" }
+          node scripts/wheel-diagnostic.mjs ${{ matrix.renderer }}

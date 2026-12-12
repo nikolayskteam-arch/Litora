@@ -50,7 +50,14 @@ async function createPage(size) {
       }),
       saveState:async data => {
         if (window.failSave) return false;
-        window.saved = structuredClone(data);
+        if (!window.saved || window.saved.generation !== data.generation) {
+          window.saved = { generation:data.generation, books:data.generation ? [] : structuredClone(initial) };
+        }
+        for (const edit of data.books) {
+          const existing = window.saved.books.find(b => b.id === edit.id);
+          if (existing) Object.assign(existing,structuredClone(edit));
+          else window.saved.books.push(structuredClone(edit));
+        }
         return true;
       }
     };
@@ -119,7 +126,9 @@ try {
     })), 'no horizontal overflow: '+theme);
     await page.screenshot({path:'catalog-previews/'+theme+'-'+layout+'.png'});
   }
+  const first = await page.locator('.catalog-card').first().elementHandle();
   await page.click('#catalog-more');
+  assert.ok(await first.evaluate(el => el.isConnected));
   assert.equal(await page.locator('.catalog-card').count(),96);
   await page.click('button[data-layout="list"]');
   await page.evaluate(()=>window.command('focus-search'));

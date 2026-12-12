@@ -413,3 +413,74 @@ test('missing unrelated file aborts import and preserves manifest, book bytes an
   assert.deepEqual(await store.snapshot(),before);
   assert.deepEqual(await fs.readdir(path.join(root,'books')),[book.file]);
 });
+
+test('undo survives restart and saves, is excluded from ZIP and restores exact metadata and bytes', async t => {
+  const { dir, root, store, add } = await library(t);
+  const a = await add('novel.txt', 'original');
+  const b = await add('other.txt');
+  const snapshot = await store.snapshot();
+  Object.assign(snapshot.books[1], { progress:.42, favorite:true, settings:{scrollSpeed:.75},
+    bookmarks:[{id:'one',quote:'original',note:'keep me'}], coverDataUrl:'data:image/png;base64,QUJD' });
+  await store.save(snapshot);
+  const expected = (await store.snapshot()).books[1];
+  assert.equal(await store.remove(a.id, 123, true), false);
+  const undo = await store.remove(a.id, 0, true);
+  assert.equal(await store.remove(a.id, 0, true), false);
+  for (const theme of ['light','dark','sepia']) await store.save({generation:0, settings:{theme}});
+  const restarted = createStore(root);
+  await restarted.init();
+  assert.deepEqual((await restarted.snapshot()).undo, undo);
+  const pathOut = path.join(dir,'removed.zip');
+  await restarted.exportZip(pathOut);
+  const zip = await JSZip.loadAsync(await fs.readFile(pathOut));
+  assert.equal(zip.file('books/' + a.file),null);
+  assert.doesNotMatch(await zip.file('library.json').async('string'), /keep me|novel.txt|undo/);
+  assert.equal(await restarted.restoreRemoved(undo.token, 1), false);
+  assert.equal(await restarted.restoreRemoved('wrong', 0), false);
+  const restored = await restarted.restoreRemoved(undo.token,0);
+  assert.deepEqual(restored,{book:expected,index:1});
+  assert.equal(await restarted.restoreRemoved(undo.token,0), false);
+  assert.deepEqual((await restarted.snapshot()).books.map(x=>x.id), [b.id,a.id]);
+  assert.equal((await restarted.readBook(a.id)).bytes.toString(),'original');
+  assert.equal(await fs.readFile(path.join(dir,'novel.txt'),'utf8'),'original');
+});
+
+test('second deletion replaces undo, adding the removed file restores its ID and import expires tokens', async t => {
+  const { store, dir, add } = await library(t);
+  const a = await add('first.txt'), b = await add('second.txt');
+  const backup = path.join(dir,'books.zip');
+  await store.exportZip(backup);
+  const first = await store.remove(a.id,0,true);
+  await store.remove(b.id,0,true);
+  assert.equal(await store.restoreRemoved(first.token,0),false);
+  assert.equal((await add('second.txt')).id,b.id);
+  assert.equal((await store.snapshot()).undo,null);
+  const token = (await store.remove(b.id,0,true)).token;
+  await store.importZip(backup);
+  assert.equal(await store.restoreRemoved(token,1),false);
+  assert.equal(await store.remove(b.id,0,true),false);
+});
+
+test('inline covers migrate on write, remain in exports and survive previous-manifest recovery', async t => {
+  const { store, root, dir, add } = await library(t);
+  await add('cover.txt');
+  const pathIn = path.join(root,'library.json');
+  const old = JSON.parse(await fs.readFile(pathIn,'utf8'));
+  const cover = 'data:image/png;base64,QUJD';
+  old.books[0].coverDataUrl = cover;
+  await fs.writeFile(pathIn,JSON.stringify(old));
+  for (const theme of ['sepia','light','dark']) await store.save({generation:0,settings:{theme}});
+  assert.doesNotMatch(await fs.readFile(pathIn,'utf8'), /base64/);
+  const zipPath = path.join(dir,'covers.zip');
+  await store.exportZip(zipPath);
+  const zip = await JSZip.loadAsync(await fs.readFile(zipPath));
+  const manifest = JSON.parse(await zip.file('library.json').async('string'));
+  assert.equal(manifest.books[0].coverDataUrl,cover);
+  assert.equal(manifest.books[0].coverKey,undefined);
+  await fs.writeFile(pathIn,'invalid');
+  assert.equal((await store.snapshot()).books[0].coverDataUrl,cover);
+  const other = createStore(path.join(dir,'other'));
+  await other.init();
+  await other.importZip(zipPath);
+  assert.equal((await other.snapshot()).books[0].coverDataUrl,cover);
+});

@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { crc32 } = require('node:zlib');
 const JSZip = require('jszip');
-const { cleanBook, cleanSettings, SUPPORTED_FORMATS } = require('./storage-utils.cjs');
+const { safeCoverDataUrl, cleanBook, cleanSettings, SUPPORTED_FORMATS } = require('./storage-utils.cjs');
 
 const MAX_BOOK = 1_500_000_000;
 const MAX_ARCHIVE = 2_000_000_000;
@@ -26,7 +26,7 @@ async function atomicWrite(file, write) {
   }
 }
 
-function parseState(parsed) {
+function parseState(parsed, local = false) {
   if (!Array.isArray(parsed?.books)) throw new Error('В library.json отсутствует список книг');
   const ids = new Set();
   const books = parsed.books.map(entry => {
@@ -38,11 +38,18 @@ function parseState(parsed) {
     if (!book || !entry.file || book.file !== entry.file || ids.has(book.id)) {
       throw new Error('Некорректная или повторяющаяся запись книги в library.json');
     }
+    if (local && /^[a-f0-9]{64}$/.test(entry.coverKey || '')) book.coverKey = entry.coverKey;
     ids.add(book.id);
     book.sha256 = book.sha256.toLowerCase();
     return book;
   });
-  return { version: 1, books, settings: cleanSettings(parsed.settings) };
+  const state = { version:1, books, settings:cleanSettings(parsed.settings) };
+  // Only local snapshots can reference a removed file. ZIP imports never do.
+  if (local && parsed.undo?.book && !ids.has(parsed.undo.book.id)) {
+    const [book] = parseState({ books:[parsed.undo.book] }, true).books;
+    state.undo = { book, index:Math.max(0, Math.trunc(parsed.undo.index) || 0), token:parsed.undo.token };
+  }
+  return state;
 }
 
 async function exists(file) {
@@ -112,13 +119,50 @@ function createStore(root, options = {}) {
   let queue = Promise.resolve();
   let generation = 0;
 
+  const coverDir = path.join(root, 'covers');
+  const coverFile = key => path.join(coverDir, key + '.url');
+  const digest = data => crypto.createHash('sha256').update(data).digest('hex');
+  const records = state => [...(Array.isArray(state?.books) ? state.books : []),
+    ...(state?.undo?.book ? [state.undo.book] : [])];
+
+  async function packCover(book) {
+    if (!book.coverDataUrl) return book;
+    const coverKey = digest(book.coverDataUrl);
+    if (book.coverKey !== coverKey) {
+      // Write the immutable asset before publishing the new manifest. Retain
+      // inline data if this portable drive cannot create its cache directory.
+      try {
+        await fs.mkdir(coverDir, { recursive:true });
+        await atomicWrite(coverFile(coverKey), temp => fs.writeFile(temp, book.coverDataUrl));
+      } catch { return book; }
+    }
+    return { ...book, coverDataUrl:'', coverKey };
+  }
+
+  async function expandCover({ coverKey, ...book }) {
+    if (!coverKey || book.coverDataUrl) return book;
+    try {
+      const data = await fs.readFile(coverFile(coverKey), 'utf8');
+      if (digest(data) === coverKey) book.coverDataUrl = safeCoverDataUrl(data);
+    } catch { /* Missing cache entries are regenerated when the book opens. */ }
+    return book;
+  }
+
+  async function publicState({ books, settings }) {
+    const expanded = [];
+    for (let i = 0; i < books.length; i += 32) {
+      expanded.push(...await Promise.all(books.slice(i, i + 32).map(expandCover)));
+    }
+    return { version:1, books:expanded, settings };
+  }
+
   async function read() {
-    try { return parseState(JSON.parse(await fs.readFile(file, 'utf8'))); }
+    try { return parseState(JSON.parse(await fs.readFile(file, 'utf8')), true); }
     catch (primary) {
       if (primary.code && primary.code !== 'ENOENT') throw primary;
       try {
         const raw = await fs.readFile(backup, 'utf8');
-        const restored = parseState(JSON.parse(raw));
+        const restored = parseState(JSON.parse(raw), true);
         await atomicWrite(file, temp => fs.writeFile(temp, raw));
         return restored;
       } catch (err) {
@@ -129,24 +173,32 @@ function createStore(root, options = {}) {
   }
 
   async function write(state) {
-    const next = JSON.stringify(state, null, 2);
+    const packed = { ...state, books:[] };
+    for (const book of state.books) packed.books.push(book.coverDataUrl ? await packCover(book) : book);
+    if (state.undo) packed.undo = { ...state.undo, book:await packCover(state.undo.book) };
+    const next = JSON.stringify(packed, null, 2);
     const previous = await fs.readFile(file, 'utf8').catch(err => {
       if (err.code !== 'ENOENT') throw err;
       return null;
     });
     if (previous === next) return;
-    let expired = [];
+    let expired = [], retiredCovers = [];
     if (previous !== null) {
       // A replaced book remains available to the previous-state backup until rotation.
       let older;
       try { older = JSON.parse(await fs.readFile(backup, 'utf8')); } catch {}
-      const used = new Set([...state.books, ...JSON.parse(previous).books].map(b => b.file.toLowerCase()));
-      expired = (Array.isArray(older?.books) ? older.books : [])
+      const referenced = [...records(packed), ...records(JSON.parse(previous))];
+      const used = new Set(referenced.map(b => b.file.toLowerCase()));
+      const covers = new Set(referenced.map(b => b.coverKey));
+      retiredCovers = records(older).map(b => b?.coverKey)
+        .filter(key => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key) && !covers.has(key));
+      expired = records(older)
         .map(b => b?.file).filter(name => typeof name === 'string' &&
           /^[0-9a-f-]{36}\.[a-z0-9]+$/i.test(name) && !used.has(name.toLowerCase()));
       await atomicWrite(backup, temp => fs.writeFile(temp, previous));
     }
     await atomicWrite(file, temp => fs.writeFile(temp, next));
+    for (const key of retiredCovers) await fs.rm(coverFile(key), { force:true }).catch(() => {});
     for (const name of expired) {
       await fs.rm(path.join(booksDir, name), { force: true }).catch(err => console.warn('Очистка старого файла', err));
     }
@@ -170,6 +222,12 @@ function createStore(root, options = {}) {
         await pipeline(createReadStream(source), checkedBytes(MAX_BOOK, hash), createWriteStream(dest, { flags: 'wx' }));
         const sha256 = hash.digest('hex');
         let book = state.books.find(b => b.sha256 === sha256 && b.format === format);
+        if (!book && state.undo?.book.sha256 === sha256 && state.undo.book.format === format) {
+          book = state.undo.book;
+          state.books.splice(state.undo.index, 0, book);
+          delete state.undo;
+          newCount++;
+        }
         if (book) {
           const existing = path.join(booksDir, book.file);
           const existingIsValid = await exists(existing) && await sha256File(existing) === sha256;
@@ -180,10 +238,10 @@ function createStore(root, options = {}) {
           state.books.unshift(book);
           newCount++;
         }
-        added.push(book);
+        added.push(await expandCover(book));
       }
       if (added.length) await write(state);
-      return { added, newCount };
+      return { added, newCount, undo:undoInfo(state) };
     } catch (err) {
       await Promise.all(created.map(p => fs.rm(p, { force: true })));
       throw err;
@@ -197,11 +255,11 @@ function createStore(root, options = {}) {
   async function writeArchive(destination, state) {
     const relative = path.relative(root, path.resolve(destination));
     if ([file, backup].some(p => path.relative(p, destination) === '') ||
-        relative.split(path.sep)[0]?.toLowerCase() === 'books') {
+        ['books','covers'].includes(relative.split(path.sep)[0]?.toLowerCase())) {
       throw new Error('Выберите путь вне рабочих файлов библиотеки');
     }
     const zip = new JSZip();
-    const manifest = JSON.stringify(state, null, 2);
+    const manifest = JSON.stringify(await publicState(state), null, 2);
     let total = Buffer.byteLength(manifest);
     if (total > 256 * 1024 * 1024) throw new Error('Список книг слишком большой для резервной копии');
     // Open each source when JSZip consumes it, even for large libraries.
@@ -360,19 +418,27 @@ function createStore(root, options = {}) {
         ? await preImportSnapshot(current, repaired) : null;
       await write(state);
       generation++;
-      return { ...state, generation, conflicts: conflicts.length, snapshotPath, skipped };
+      return { ...await publicState(state), generation, conflicts: conflicts.length, snapshotPath, skipped };
     } catch (err) {
       await Promise.all(created.map(p => fs.rm(p, { force: true })));
       throw err;
     }
   }
+  function undoInfo(state) {
+    const undo = state.undo;
+    return undo ? { token:undo.token, title:undo.book.title || undo.book.name } : null;
+  }
+
   const operations = {
     async init() {
       await fs.mkdir(booksDir, { recursive: true });
       const state = await read();
       if (!await exists(file)) await write(state);
     },
-    async snapshot() { return { ...(await read()), generation }; },
+    async snapshot() {
+      const state = await read();
+      return { ...await publicState(state), generation, undo:undoInfo(state) };
+    },
     async save(payload) {
       if (payload?.generation !== generation) return false;
       const state = await read();
@@ -382,6 +448,10 @@ function createStore(root, options = {}) {
         if (!edit) return b;
         const cleaned = cleanBook({ ...edit, id: b.id, file: b.file, name: b.name, format: b.format, sha256: b.sha256 });
         if (!cleaned) throw new Error('Некорректные данные книги');
+        if (b.coverKey && (!cleaned.coverDataUrl || digest(cleaned.coverDataUrl) === b.coverKey)) {
+          cleaned.coverKey = b.coverKey;
+          cleaned.coverDataUrl = '';
+        } else if (edit.coverDataUrl === undefined) cleaned.coverDataUrl = b.coverDataUrl;
         const previousBookmarks = new Map((b.bookmarks || []).map(mark => [mark.id, mark]));
         if (cleaned.bookmarks.length > MAX_BOOKMARKS &&
             cleaned.bookmarks.some(mark => !previousBookmarks.has(mark.id))) {
@@ -412,14 +482,27 @@ function createStore(root, options = {}) {
       }
       return { name: book.name, format: book.format, bytes };
     },
-    async remove(id) {
+    async remove(id, expectedGeneration, remember = false) {
+      if (expectedGeneration !== undefined && expectedGeneration !== generation) return false;
       const state = await read();
-      const book = state.books.find(b => b.id === id);
-      if (!book) return false;
-      state.books = state.books.filter(b => b.id !== id);
+      const index = state.books.findIndex(b => b.id === id);
+      if (index < 0) return false;
+      const [book] = state.books.splice(index, 1);
+      if (remember) state.undo = { book, index, token:crypto.randomUUID() };
+      else delete state.undo;
       await write(state);
-      // write() retains bytes referenced by .bak until that snapshot rotates.
-      return true;
+      return remember ? undoInfo(state) : true;
+    },
+    async restoreRemoved(token, expectedGeneration) {
+      if (generation !== expectedGeneration || typeof token !== 'string') return false;
+      const state = await read();
+      if (state.undo?.token !== token) return false;
+      const { book, index } = state.undo;
+      if (state.books.some(b => b.id === book.id)) return false;
+      state.books.splice(index, 0, book);
+      delete state.undo;
+      await write(state);
+      return { book:await expandCover(book), index };
     }
   };
   return Object.fromEntries(Object.entries(operations).map(([name, fn]) => [name, (...args) => {

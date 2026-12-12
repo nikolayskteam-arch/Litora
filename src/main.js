@@ -1,3 +1,5 @@
+import { createSaveQueue } from './save-queue.js';
+import { createScrollMotion, handleWheel } from './scroll-motion.js';
 import { findTextRanges } from './search.js';
 import ePub from 'epubjs';
 import { resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, computeEpubSectionProgressTarget, createLatestTaskQueue, isEpubContinuousFlow, isEpubPaginatedFlow, isEpubTargetStartVisible } from './epub-navigation.js';
@@ -14,7 +16,7 @@ import { marked } from 'marked';
 import mammoth from 'mammoth/mammoth.browser';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
-import { selectBooks } from './library-view.js';
+import { createSidebar } from './sidebar.js';
 import { createLibraryView } from './library-ui.js';
 import './style.css';
 import './library.css';
@@ -51,6 +53,14 @@ function escapeHtml(text) {
 }
 function formatLabel(format) { return ({epub:'EPUB',fb2:'FB2',txt:'TXT',pdf:'PDF',cbz:'CBZ',docx:'DOCX',rtf:'RTF',md:'MD',markdown:'MD',html:'HTML',htm:'HTML'}[format] || String(format || '').toUpperCase()); }
 function makeId() { return crypto.randomUUID ? crypto.randomUUID() : `b-${Date.now()}-${Math.random().toString(16).slice(2)}`; }
+const wheelMotion = createScrollMotion(), autoMotion = createScrollMotion();
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const useMotion = () => currentSettings().smoothScrolling && !reducedMotion.matches;
+const scrollBehavior = () => useMotion() ? 'smooth' : 'instant';
+reducedMotion.addEventListener('change', () => {
+  wheelMotion.reset();
+  document.body.classList.toggle('smooth-scroll', useMotion());
+});
 function currentSettings() { return { ...DEFAULTS, ...state.settings, ...(state.current?.settings || {}) }; }
 function syncSettingsControls() {
   const s = currentSettings();
@@ -71,7 +81,7 @@ function syncSettingsControls() {
 function applySettings() {
   const s = currentSettings();
   document.body.dataset.theme = s.theme;
-  document.body.classList.toggle('smooth-scroll', Boolean(s.smoothScrolling));
+  document.body.classList.toggle('smooth-scroll', useMotion());
   const root = document.documentElement;
   root.style.setProperty('--font-size', `${s.fontSize}px`);
   root.style.setProperty('--line-height', s.lineHeight);
@@ -95,21 +105,17 @@ function updateReadingMode() {
     $('reader').classList.toggle('page-mode', state.isPageMode);
   }
 }
-function flushState() {
+const saves = createSaveQueue(payload => window.litora.saveState(payload), () => state);
+function flushState(book = state.current) {
   clearTimeout(state.saveTimer);
   clearTimeout(state.saveMaxTimer);
-  state.saveTimer = null;
-  state.saveMaxTimer = null;
+  state.saveTimer = state.saveMaxTimer = null;
   if (!state.initialized) return Promise.resolve(true);
-  return window.litora.saveState({ generation: state.generation, books: state.books, settings: state.settings }).then(saved => {
-    if (saved === false) {
-      throw new Error('Библиотека изменилась во время импорта. Сохранение отменено, чтобы не перезаписать новые данные.');
-    }
-    return saved;
-  });
+  return saves.flush(book);
 }
 function persistState() {
   if (!state.initialized) return;
+  saves.mark(state.current);
   if (!state.saveMaxTimer) {
     state.saveMaxTimer = setTimeout(() => {
       state.saveMaxTimer = null;
@@ -122,43 +128,22 @@ function persistState() {
   }, 300);
 }
 function findBook(id) { return state.books.find(b => b.id === id); }
-function coverMarkup(book) {
-  if (book.coverDataUrl) return `<img loading="lazy" decoding="async" src="${escapeHtml(book.coverDataUrl)}" alt="">`;
-  const letter = escapeHtml((book.title || book.name || 'L').trim().slice(0,1).toUpperCase());
-  return letter;
-}
+const updateSidebar = createSidebar($('book-list'), $('library-filter'), $('library-sort'), () => state.current?.id);
 function renderLibrary() {
   $('library-count').textContent = state.books.length;
-  if (state.view === 'library') return;
-  const list = selectBooks(state.books, { query:$('library-filter').value, sort:$('library-sort').value });
-  const container = $('book-list');
-  if (!list.length) {
-    container.innerHTML = `<div class="list-empty">${state.books.length ? 'Ничего не найдено.' : 'Твоя библиотека пока пуста.<br>Добавь первую книгу, чтобы начать.'}</div>`;
-    return;
-  }
-  container.innerHTML = list.map(book => `
-    <div class="book-item ${state.current?.id === book.id ? 'active' : ''}" data-book-id="${escapeHtml(book.id)}" tabindex="0">
-      <div class="book-cover">${coverMarkup(book)}</div>
-      <div class="book-info">
-        <strong>${escapeHtml(book.title || book.name)}</strong>
-        <small>${escapeHtml(book.author || formatLabel(book.format))}</small>
-        <div class="book-progress"><span style="width:${Math.round((book.progress || 0)*100)}%"></span></div>
-      </div>
-      ${book.favorite ? '<span class="book-fav">★</span>' : ''}
-    </div>`).join('');
+  if (state.view !== 'library') updateSidebar(state.books);
 }
 function updateHeader() {
   const book = state.current;
   $('book-title').textContent = book ? (book.title || book.name) : 'Добро пожаловать в Litora';
   $('book-author').textContent = book ? (book.author || formatLabel(book.format)) : 'ТВОЯ ЛИЧНАЯ БИБЛИОТЕКА';
-  $('footer-format').textContent = book ? formatLabel(book.format) : 'LITORA 1.11.0';
+  $('footer-format').textContent = book ? formatLabel(book.format) : 'LITORA 1.12.0';
   $('book-search').disabled = !state.ready || !book || book.format === 'cbz';
   $('search-next').disabled = $('book-search').disabled;
   $('font-down').disabled = $('font-up').disabled = !book || ['pdf','cbz'].includes(book.format);
   $('open-settings').disabled = false;
   $('fullscreen').disabled = !book;
   updateAutoScrollButton();
-  renderLibrary();
 }
 function formatDuration(seconds) {
   const s = Math.max(0, Math.floor(seconds || 0));
@@ -168,7 +153,7 @@ function formatDuration(seconds) {
 function updateProgress(progress = null) {
   if (!state.current) {
     $('progress-label').textContent = '0%';
-    $('progress-value').style.width = '0%';
+    $('progress-value').style.transform = 'scaleX(0)';
     $('progress-time').textContent = '—';
     $('footer-status').textContent = 'Готова к чтению';
     $('progress-track').setAttribute('aria-valuenow', '0');
@@ -179,16 +164,23 @@ function updateProgress(progress = null) {
     return;
   }
   const pct = Math.max(0, Math.min(100, Math.round((progress ?? state.current.progress ?? 0)*100)));
-  $('progress-label').textContent = `${pct}%`;
-  $('progress-value').style.width = `${pct}%`;
-  $('progress-track').setAttribute('aria-valuenow', String(pct));
-  $('progress-track').setAttribute('aria-valuetext', `${pct}%`);
-  const seekDisabled = !state.ready || !state.current;
-  $('progress-track').setAttribute('aria-disabled', String(seekDisabled));
-  $('progress-track').tabIndex = seekDisabled ? -1 : 0;
-  $('progress-track').classList.toggle('disabled', seekDisabled);
-  $('progress-time').textContent = formatDuration(state.current.readingSeconds);
-  $('footer-status').textContent = `${(state.current.bookmarks || []).length} закладок`;
+  const track = $('progress-track');
+  if (track.getAttribute('aria-valuenow') !== String(pct)) {
+    $('progress-label').textContent = pct + '%';
+    $('progress-value').style.transform = 'scaleX(' + pct / 100 + ')';
+    track.setAttribute('aria-valuenow', String(pct));
+    track.setAttribute('aria-valuetext', pct + '%');
+  }
+  const disabled = !state.ready;
+  if (track.getAttribute('aria-disabled') !== String(disabled)) {
+    track.setAttribute('aria-disabled', String(disabled));
+    track.tabIndex = disabled ? -1 : 0;
+    track.classList.toggle('disabled', disabled);
+  }
+  const duration = formatDuration(state.current.readingSeconds);
+  if ($('progress-time').textContent !== duration) $('progress-time').textContent = duration;
+  const count = (state.current.bookmarks || []).length + ' закладок';
+  if (!state.searchQuery && $('footer-status').textContent !== count) $('footer-status').textContent = count;
 }
 function updateAutoScrollButton() {
   const button = $('auto-scroll-toggle');
@@ -413,9 +405,8 @@ function rangeFromOffsets(root, start, end, index = textIndex(root)) {
   try { range.setStart(first.node, first.offset); range.setEnd(last.node, last.offset); return range; }
   catch { return null; }
 }
-function findQuoteRange(root, bookmark) {
+function findQuoteRange(root, bookmark, index = textIndex(root)) {
   if (!bookmark?.quote) return null;
-  const index = textIndex(root);
   const full = index.text;
   if (bookmark.start != null &&
       full.slice(bookmark.start, bookmark.start + bookmark.quote.length) === bookmark.quote) {
@@ -425,17 +416,20 @@ function findQuoteRange(root, bookmark) {
     || findAnchorMatch(full, bookmark.quote);
   return match ? rangeFromOffsets(root, match.start, match.end, index) : null;
 }
-function bookmarkRange(bm) {
+function bookmarkRange(bm, indexes = new Map()) {
   const root = $('reader');
   const page = bm.page && state.currentFormat === 'pdf' ? root.querySelector(`[data-page="${bm.page}"]`) : null;
-  return findQuoteRange(page || root, bm);
+  const scope = page || root;
+  if (!indexes.has(scope)) indexes.set(scope, textIndex(scope));
+  return findQuoteRange(scope, bm, indexes.get(scope));
 }
 function restoreHtmlHighlights() {
   if (!state.current) return;
   clearSelectionHighlights();
+  const indexes = new Map();
   for (const bm of state.current.bookmarks || []) {
     if (bm.start == null && !bm.quote) continue;
-    const range = bookmarkRange(bm);
+    const range = bookmarkRange(bm, indexes);
     if (range) highlightRange(range,bm.color);
   }
 }
@@ -571,12 +565,12 @@ function scrollRangeToCenter(range) {
     const reader = $('reader');
     const readerRect = reader.getBoundingClientRect();
     const left = reader.scrollLeft + rect.left - readerRect.left - Math.max(20, reader.clientWidth / 3);
-    reader.scrollTo({ left:Math.max(0,left), behavior:'smooth' });
+    reader.scrollTo({ left:Math.max(0,left), behavior:scrollBehavior() });
   } else {
     const viewport = $('reader-viewport');
     const viewportRect = viewport.getBoundingClientRect();
     const top = viewport.scrollTop + rect.top - viewportRect.top - Math.max(24, viewport.clientHeight / 3);
-    viewport.scrollTo({ top:Math.max(0,top), behavior:'smooth' });
+    viewport.scrollTo({ top:Math.max(0,top), behavior:scrollBehavior() });
   }
 }
 async function jumpToBookmark(id) {
@@ -976,7 +970,8 @@ async function openEpub(bytes, bookRecord, sequence) {
   const rendition = book.renderTo(host, getEpubRenderOptions(settings.readingMode));
   state.rendition = rendition;
   rendition.on('rendered', (_section, view) => {
-    if (sequence === state.openSequence) attachEpubWheelForwarding(rendition, view, currentSettings, stopAutoScroll);
+    if (sequence === state.openSequence) attachEpubWheelForwarding(rendition, view,
+      wheelSettings, event => sequence === state.openSequence && manualInput(event), wheelMotion);
   });
   rendition.on('removed', (_section, view) => detachEpubWheelForwarding(view));
   rendition.on('displayerror', error => console.error('Litora EPUB display error', error));
@@ -1456,6 +1451,7 @@ async function openBook(id) {
     state.currentTocStatus = record.format === 'epub' ? 'loading' : 'idle';
     applySettings();
     updateHeader();
+    renderLibrary();
     updateProgress();
     renderSidePanel();
     const supported = new Set(['epub','fb2','txt','pdf','cbz','docx','rtf','md','markdown','html','htm']);
@@ -1492,6 +1488,7 @@ async function openBook(id) {
     if (!record.status || record.status === 'unread') record.status = 'reading';
     state.ready = true;
     state.lastTick = Date.now();
+    renderLibrary();
     if (record.format !== 'epub' && record.format !== 'cbz') restoreHtmlHighlights();
     updateHeader();
     updateProgress();
@@ -1562,11 +1559,12 @@ function tickReadingTime(wasFocused = false) {
   }
 }
 async function pickBooks() {
-  if (state.importing || state.enteringLibrary) return;
+  if (state.importing || state.mutating || state.enteringLibrary || $('delete-modal').open) return;
   try {
     await flushState();
     const result = await window.litora.pickBooks();
     if (!result) return;
+    if ('undo' in result) setUndo(result.undo);
     const added = result.added || [];
     const firstNew = added.find(book => !findBook(book.id));
     for (const book of added) {
@@ -1671,6 +1669,7 @@ async function scrollEpubManagerTo(manager, top, isCurrent = () => true) {
     });
   }
 
+  if (!isCurrent()) { cancelScrollWait?.(); return false; }
   if (typeof manager.scrollTo === 'function') manager.scrollTo(container.scrollLeft, targetTop, false);
   else container.scrollTop = targetTop;
   if (Math.abs(container.scrollTop - targetTop) > 2) container.scrollTop = targetTop;
@@ -2254,17 +2253,18 @@ async function openTocItem(index) {
       const targetRect = target.getBoundingClientRect();
       const readerRect = reader.getBoundingClientRect();
       const left = reader.scrollLeft + targetRect.left - readerRect.left - 18;
-      reader.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+      reader.scrollTo({ left: Math.max(0, left), behavior: scrollBehavior() });
     } else {
       const viewport = $('reader-viewport');
       const targetRect = target.getBoundingClientRect();
       const viewportRect = viewport.getBoundingClientRect();
       const top = viewport.scrollTop + targetRect.top - viewportRect.top - 18;
-      viewport.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      viewport.scrollTo({ top: Math.max(0, top), behavior: scrollBehavior() });
     }
     state.currentTocIndex = index;
     document.querySelectorAll('.toc-item').forEach((button, i) => button.classList.toggle('active', i === index));
   } catch (err) {
+    if (tocNavigationId !== null && state.pendingTocNavigation?.id !== tocNavigationId) return;
     console.error('Litora: TOC navigation failed', { index, item, format: state.currentFormat }, err);
     const detail = String(err?.message || err || 'неизвестная ошибка').replace(/\s+/g, ' ').slice(0, 72);
     toast(`Переход не выполнен: ${detail}`);
@@ -2411,11 +2411,21 @@ function saveSettingsFromDialog() {
     smoothScrolling:$('setting-smooth-scroll').checked,
     autoScrollSpeed:Number($('setting-auto-scroll-speed').value)
   };
-  const position = state.current && { progress: state.current.progress, position: state.current.position };
-  if (state.current) state.current.settings = next;
-  else state.settings = next;
-  applySettings();
-  if (position && state.ready && !state.epub) restoreReaderPosition(position);
+  const previous = currentSettings();
+  const local = { ...state.current?.settings };
+  const shared = $('scroll-scope').value === 'all';
+  for (const [key, value] of Object.entries(next)) {
+    if (!state.current) state.settings[key] = value;
+    else if (scrollKeys.includes(key) && shared) {
+      state.settings[key] = value;
+      delete local[key];
+    } else if (previous[key] !== value) local[key] = value;
+  }
+  if (state.current) state.current.settings = local;
+  const layout = ['fontFamily','fontSize','lineHeight','textWidth','readingMode'].some(k => previous[k] !== next[k]);
+  if (layout || previous.theme !== next.theme) applySettings();
+  else document.body.classList.toggle('smooth-scroll', useMotion());
+  if (layout && state.current && state.ready && !state.epub) restoreReaderPosition(state.current);
   persistState();
   $('settings-modal').close();
 }
@@ -2430,12 +2440,13 @@ async function exportBackup() {
   catch (err) { toast(err.message || 'Не удалось экспортировать библиотеку'); }
 }
 async function importBackup() {
-  if (state.importing || state.enteringLibrary) return;
+  if (state.importing || state.mutating || state.enteringLibrary || $('delete-modal').open) return;
   state.importing = true;
   try {
     await flushState();
     const data = await window.litora.importBackup();
     if (data) {
+      saves.reset();
       state.generation = data.generation;
       state.ready = false;
       clearTimeout(state.saveTimer);
@@ -2450,6 +2461,7 @@ async function importBackup() {
       resetReader();
       state.current = null;
       state.books = data.books || [];
+      setUndo(data.undo);
       state.settings = { ...DEFAULTS, ...(data.settings || {}) };
       renderLibrary();
       applySettings();
@@ -2466,18 +2478,88 @@ async function importBackup() {
   } catch (err) { toast(err.message || 'Не удалось импортировать библиотеку'); }
   finally { state.importing = false; }
 }
-async function deleteCurrentBook() {
-  if (!state.current) return;
-  const ok = confirm(`Удалить «${state.current.title || state.current.name}» из библиотеки?`);
-  if (!ok) return;
-  const id = state.current.id;
-  try { await window.litora.deleteBook(id); }
-  catch (err) { toast(err.message || 'Не удалось удалить книгу'); return; }
-  state.books = state.books.filter(b=>b.id!==id);
-  if (state.current?.id === id) showWelcome();
-  renderLibrary();
-  toast('Книга удалена из библиотеки');
+function setUndo(undo) {
+  state.undo = undo || null;
+  $('undo-panel').hidden = !undo;
+  $('removed-title').textContent = undo ? 'Удалена «' + undo.title + '»' : '';
+  $('removed-title').title = $('removed-title').textContent;
 }
+
+function askDelete(id) {
+  const book = findBook(id);
+  if (!book || state.importing || state.mutating || state.savingFavorite || state.enteringLibrary) return;
+  if (state.openingFromCatalog) {
+    state.catalogRequest++;
+    state.openingFromCatalog = false;
+    showWelcome();
+    state.readerPlace = null;
+    catalog.message();
+  }
+  stopAutoScroll();
+  const marks = book.bookmarks || [];
+  const notes = marks.filter(mark => mark.note?.trim()).length;
+  $('delete-title').textContent = 'Удалить «' + (book.title || book.name) + '»?';
+  $('delete-stats').textContent = [book.author, formatLabel(book.format),
+    Math.round(100 * (book.progress || 0)) + '% прочитано', 'Закладок ' + marks.length,
+    'Заметок ' + notes].filter(Boolean).join(' · ');
+  $('delete-warning').hidden = !state.undo;
+  $('delete-warning').textContent = state.undo ? 'После этого вернуть «' + state.undo.title + '» через отмену уже не получится.' : '';
+  $('delete-error').textContent = '';
+  const generation = state.generation;
+  $('delete-confirm').onclick = () => void removeBook(id, generation);
+  $('delete-modal').showModal();
+  $('delete-cancel').focus();
+}
+
+async function removeBook(id, generation) {
+  if (state.mutating || state.importing || !$('delete-modal').open) return;
+  state.mutating = true;
+  $('delete-confirm').disabled = $('delete-cancel').disabled = true;
+  try {
+    tickReadingTime();
+    saveProgress();
+    await flushState();
+    const undo = await window.litora.deleteBook(id, generation);
+    if (!undo || generation !== state.generation) {
+      throw new Error('Книга уже отсутствует или библиотека изменилась. Удаление не подтверждено.');
+    }
+    saves.forget(id);
+    state.books = state.books.filter(book => book.id !== id);
+    if (state.returnBookId === id) { state.returnBookId = null; state.readerPlace = null; }
+    if (state.current?.id === id) showWelcome();
+    setUndo(undo);
+    $('delete-modal').close();
+    renderLibrary();
+    if (state.view === 'library') catalog.removed(id);
+    else $('undo-delete').focus({preventScroll:true});
+  } catch (error) {
+    $('delete-error').textContent = error.message || 'Не удалось удалить книгу';
+  } finally {
+    state.mutating = false;
+    $('delete-confirm').disabled = $('delete-cancel').disabled = false;
+  }
+}
+$('delete-cancel').onclick = () => $('delete-modal').close();
+$('delete-modal').oncancel = event => { if (state.mutating) event.preventDefault(); };
+$('undo-delete').onclick = async () => {
+  if (!state.undo || state.importing || state.mutating || state.enteringLibrary || state.openingFromCatalog) return;
+  state.mutating = true;
+  $('undo-delete').disabled = true;
+  try {
+    await flushState();
+    const restored = await window.litora.restoreBook(state.undo.token, state.generation);
+    if (!restored) throw new Error('Не удалось вернуть книгу. Библиотека изменилась.');
+    setUndo(null);
+    state.books.splice(restored.index,0,restored.book);
+    renderLibrary();
+    if (state.view === 'library') {
+      catalog.added(restored.book);
+      catalog.focus();
+    } else $('open-library').focus();
+    toast('Книга возвращена в библиотеку');
+  } catch (error) { toast(error.message || 'Не удалось вернуть книгу'); }
+  finally { state.mutating = false; $('undo-delete').disabled = false; }
+};
 function handleSidePanelClick(event) {
   const toc = event.target.closest('[data-toc-index]');
   const bm = event.target.closest('[data-bookmark-id]');
@@ -2490,7 +2572,7 @@ function handleSidePanelClick(event) {
   if (event.target.id === 'toggle-favorite' && state.current) {
     void toggleFavorite(state.current.id);
   }
-  if (event.target.id === 'delete-book') deleteCurrentBook();
+  if (event.target.id === 'delete-book' && state.current) askDelete(state.current.id);
 }
 function setFullscreen() {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
@@ -2503,13 +2585,30 @@ async function prepareClose() {
   catch (err) { error = err.message || String(err); }
   await window.litora.closeReady(error);
 }
+const scrollKeys = ['scrollSpeed','smoothScrolling','autoScrollSpeed'];
+function syncScrollScope() {
+  const shared = $('scroll-scope').value === 'all';
+  const values = shared ? state.settings : currentSettings();
+  $('setting-scroll-speed').value = String(values.scrollSpeed);
+  $('setting-auto-scroll-speed').value = values.autoScrollSpeed;
+  $('setting-smooth-scroll').checked = values.smoothScrolling;
+  $('scroll-help').textContent = shared
+    ? 'Эта книга будет использовать общие значения. Индивидуальные настройки других книг сохранятся.'
+    : 'Изменения прокрутки сохранятся для этой книги. Чтобы вернуть общие значения, выберите «Для всех книг».';
+  updateRangeLabels();
+}
+$('scroll-scope').addEventListener('change', syncScrollScope);
 function openSettings() {
   stopAutoScroll();
   syncSettingsControls();
+  $('scroll-scope').disabled = !state.current;
+  $('scroll-scope').value = state.current ? 'book' : 'all';
+  syncScrollScope();
   if (!$('settings-modal').open) $('settings-modal').showModal();
 }
 function handleMenuAction(action) {
   if (action === 'prepare-close') { void prepareClose(); return; }
+  if ($('delete-modal').open || state.mutating) return;
   if (action === 'open-books') pickBooks();
   if (action === 'export-backup') exportBackup();
   if (action === 'import-backup') importBackup();
@@ -2529,6 +2628,7 @@ const catalog = createLibraryView({
   currentId: () => state.returnBookId,
   open: openFromLibrary,
   favorite: toggleFavorite,
+  remove: askDelete,
   add: pickBooks,
   importZip: importBackup,
   back: () => openFromLibrary(state.returnBookId)
@@ -2604,7 +2704,7 @@ async function showLibrary() {
     catalog.focus();
     return;
   }
-  if (!state.initialized || state.importing || state.enteringLibrary || document.querySelector('dialog[open]')) return;
+  if (!state.initialized || state.importing || state.mutating || state.enteringLibrary || document.querySelector('dialog[open]')) return;
   stopAutoScroll();
   state.epubNavigationQueue.invalidate();
   state.pdfJump = null;
@@ -2641,7 +2741,7 @@ async function showLibrary() {
 }
 
 async function openFromLibrary(id) {
-  if (state.view !== 'library' || state.importing) return;
+  if (state.view !== 'library' || state.importing || state.mutating || $('delete-modal').open) return;
   const request = ++state.catalogRequest;
   state.openingFromCatalog = true;
   catalog.remember();
@@ -2671,12 +2771,12 @@ async function openFromLibrary(id) {
 
 async function toggleFavorite(id) {
   const book = findBook(id);
-  if (!book || state.importing || state.savingFavorite) return;
+  if (!book || state.importing || state.mutating || state.savingFavorite) return;
   state.savingFavorite = true;
   const previous = Boolean(book.favorite);
   book.favorite = !previous;
   try {
-    await flushState();
+    await flushState(book);
   } catch (error) {
     book.favorite = previous;
     toast(error.message || 'Не удалось обновить избранное');
@@ -2760,8 +2860,13 @@ $('search-next').addEventListener('click',searchBook);
 $('export-backup').addEventListener('click',exportBackup);
 $('import-backup').addEventListener('click',importBackup);
 $('show-data').addEventListener('click',()=>window.litora.showDataFolder().catch(err => toast(err.message)));
+let progressFrame = null;
 function updateHtmlScrollProgress() {
-  if (state.ready && !state.epub) saveProgress();
+  if (!state.ready || state.epub || progressFrame !== null) return;
+  progressFrame = requestAnimationFrame(() => {
+    progressFrame = null;
+    if (state.ready && !state.epub) saveProgress();
+  });
 }
 $('reader-viewport').addEventListener('scroll', updateHtmlScrollProgress, { passive:true });
 $('reader').addEventListener('scroll', updateHtmlScrollProgress, { passive:true });
@@ -2787,7 +2892,7 @@ async function seekReaderToProgress(progress) {
   const perform = async (queueIsCurrent = () => true) => {
     const current = () => isCurrent() && queueIsCurrent();
     if (!current()) return { superseded:true };
-    const behavior = currentSettings().smoothScrolling ? 'smooth' : 'instant';
+    const behavior = scrollBehavior();
     if (rendition && epub) {
       const locations = epub.locations;
       const cfi = state.epubIndexReady && locations?.total > 0 &&
@@ -2903,31 +3008,32 @@ function getReaderScrollAxis() {
 function scrollReaderBy(left, top) {
   const target = getReaderScrollTarget();
   if (!target) return;
-  target.scrollBy({ left, top, behavior:currentSettings().smoothScrolling ? 'smooth' : 'instant' });
+  target.scrollBy({ left, top, behavior:scrollBehavior() });
+}
+function wheelSettings() {
+  return { scrollSpeed:currentSettings().scrollSpeed, smoothScrolling:useMotion() };
+}
+function manualInput(event) {
+  if (readingPaused() || !state.ready || document.querySelector('dialog[open]')) return false;
+  if (state.autoScrollActive) stopAutoScroll();
+  if (!event) wheelMotion.reset();
+  if (state.rendition) {
+    state.epubNavigationQueue.invalidate();
+    state.pendingTocNavigation = null;
+    state.tocNavigationSequence++;
+  }
+  return true;
 }
 function handleReaderWheel(event) {
-  if (event.ctrlKey || readingPaused() || !state.ready) return;
-  if (state.autoScrollActive) stopAutoScroll();
-  const target = getReaderScrollTarget();
-  if (!target) return;
-  const horizontal = getReaderScrollAxis() === 'horizontal';
-  const speed = Number(currentSettings().scrollSpeed) || 1;
-  const forceHorizontal = horizontal && Math.abs(event.deltaY) > Math.abs(event.deltaX);
-  if (speed === 1 && !forceHorizontal) return;
-  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? Math.max(1, horizontal ? target.clientWidth : target.clientHeight) : 1;
-  let left = (Number(event.deltaX) || 0) * unit;
-  let top = (Number(event.deltaY) || 0) * unit;
-  if (horizontal) { left = Math.abs(left) > Math.abs(top) ? left : top; top = 0; }
-  if (!left && !top) return;
-  event.preventDefault();
-  target.scrollBy({ left:left * speed, top:top * speed, behavior:'instant' });
+  handleWheel(event, getReaderScrollTarget(), getReaderScrollAxis() === 'horizontal',
+    wheelSettings(), manualInput, wheelMotion);
 }
 $('reader-viewport').addEventListener('wheel', handleReaderWheel, { passive:false });
 $('reader-viewport').addEventListener('pointerdown', () => {
-  if (state.autoScrollActive) stopAutoScroll();
+  manualInput();
 }, { passive:true });
 $('reader-viewport').addEventListener('touchstart', () => {
-  if (state.autoScrollActive) stopAutoScroll();
+  manualInput();
 }, { passive:true });
 $('bookmark-modal').addEventListener('close',()=>{ state.editingNote = null; if ($('bookmark-modal').returnValue !== 'save') { state.pendingSelection=null; state.pendingEpubSelection=null; } });
 async function moveReaderPage(direction) {
@@ -2942,7 +3048,7 @@ async function moveReaderPage(direction) {
 }
 async function navigateReaderToEdge(edge) {
   const { rendition, epub, current, openSequence } = state;
-  const behavior = currentSettings().smoothScrolling ? 'smooth' : 'instant';
+  const behavior = scrollBehavior();
   const active = () => openSequence === state.openSequence && current === state.current &&
     rendition === state.rendition && epub === state.epub && state.ready && !readingPaused();
   if (rendition && epub) {
@@ -2977,6 +3083,9 @@ async function navigateReaderToEdge(edge) {
   if (active()) saveProgress();
 }
 function stopAutoScroll() {
+  wheelMotion.reset();
+  autoMotion.reset();
+  if (!state.autoScrollActive && state.autoScrollFrame === null) return;
   state.autoScrollGeneration += 1;
   if (state.autoScrollFrame !== null) cancelAnimationFrame(state.autoScrollFrame);
   state.autoScrollFrame = null;
@@ -3010,9 +3119,7 @@ function startAutoScroll() {
     const speed = Number.isFinite(configuredSpeed) ? Math.min(240, Math.max(20, configuredSpeed)) : 60;
     const distance = speed * elapsedMilliseconds / 1000;
     if (distance > 0) {
-      target.scrollBy(horizontal
-        ? { left:distance, behavior:'instant' }
-        : { top:distance, behavior:'instant' });
+      autoMotion.move(target, horizontal, distance);
     }
     const nextPosition = horizontal ? target.scrollLeft : target.scrollTop;
     if (Math.abs(nextPosition - position) < 0.1) stalledMilliseconds += elapsedMilliseconds;
@@ -3046,7 +3153,7 @@ function handleReaderKey(event) {
   const horizontal = getReaderScrollAxis() === 'horizontal';
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
     event.preventDefault();
-    if (state.autoScrollActive) stopAutoScroll();
+    manualInput();
     const delta = event.key === 'ArrowDown' ? 64 : -64;
     scrollReaderBy(horizontal ? delta : 0, horizontal ? 0 : delta);
     saveProgress();
@@ -3094,16 +3201,16 @@ async function init() {
     state.generation = data.generation;
     state.initialized = true;
     state.books = data.books || [];
+    setUndo(data.undo);
     state.settings = { ...DEFAULTS, ...(data.settings || {}) };
     await window.litora.rendererReady();
-    $('about-version').textContent = data.version || '1.11.0';
+    $('about-version').textContent = data.version || '1.12.0';
     applySettings();
-    renderLibrary();
     updateHeader();
     $('open-library').disabled = false;
     const last = [...state.books].sort((a,b)=>(b.lastRead||0)-(a.lastRead||0))[0];
     if (last) await openBook(last.id);
-    else showWelcome();
+    else { renderLibrary(); showWelcome(); }
     state.lastTick = Date.now();
     setInterval(tickReadingTime,30000);
     window.addEventListener('blur', () => { tickReadingTime(true); state.lastTick = Date.now(); });

@@ -1,3 +1,10 @@
+## 1.12.0 — Reading motion and library performance
+
+- Adjust wheel distance for all books or just the current book. Keep fractional steps, support reduced motion and give user input priority over EPUB alignment.
+- Remove books from the catalog or book details. Undo the last removal across restarts until the next removal or backup import. Backups exclude removed books.
+- Reuse catalog cards and visible sidebar rows. Coalesce pending edits, cache covers separately and preserve portable ZIP compatibility.
+- Measure real scroll distance, automatic motion and catalog work on Windows in Electron and Chrome.
+
 ## 1.11.0 — My Library
 - Open the sidebar library heading to browse a grid or list, search and filter the full library and change favorites.
 - Return to the same reader and pause reading time while browsing. Keep the query, filters and list position for the session.
