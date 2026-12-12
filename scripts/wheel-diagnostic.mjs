@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { _electron, chromium } from 'playwright-core';
 import store from '../library-store.cjs';
+import { catalogCost, saveCost } from './wheel-costs.mjs';
 import { fixtures } from './wheel-books.mjs';
 
 const engine = process.argv[2];
@@ -66,8 +67,8 @@ async function settings(page, speed, smooth = true) {
 
 // Track displacement of the same DOM anchor, even inside EPUB. A compositor
 // scroll and a script jump can have equal distance but different frame counts.
-async function measure(page, format, speed, { edge = false, dy = 120, count = 1 } = {}) {
-  await page.waitForTimeout(220);
+async function measure(page, format, speed, { edge = false, dy = 120, count = 1, phase = 'normal', wait = 220 } = {}) {
+  if (wait) await page.waitForTimeout(wait);
   const point = await page.evaluate(({ edge, format }) => {
     const outer = document.querySelector('#reader-viewport');
     const box = format === 'epub' ? document.querySelector('.epub-container') : outer;
@@ -83,9 +84,15 @@ async function measure(page, format, speed, { edge = false, dy = 120, count = 1 
     const events = [];
     const record = e => events.push(e);
     doc.addEventListener('wheel', record, { capture:true, passive:true });
+    const trace = [], t0 = performance.now();
+    const toc = () => document.querySelector('.toc-item.active')?.dataset.tocIndex;
+    const before = toc();
     let changes = 0, last = pos, raf;
     function tick() {
-      if (last !== box.scrollTop) changes++;
+      if (last !== box.scrollTop) {
+        changes++;
+        if (trace.length < 10) trace.push([Math.round(performance.now() - t0), box.scrollTop - pos, toc()]);
+      }
       last = box.scrollTop;
       raf = requestAnimationFrame(tick);
     }
@@ -98,7 +105,7 @@ async function measure(page, format, speed, { edge = false, dy = 120, count = 1 
         n:events.length, raw:events.reduce((sum, e) => sum + e.deltaY, 0), mode:events[0]?.deltaMode,
         trusted:events.every(e => e.isTrusted), prevented:events.filter(e => e.defaultPrevented).length,
         shift:anchor.isConnected ? start - top() : null, scroll:box.scrollTop - pos,
-        outer:outer.scrollTop - outerPos, changes
+        outer:outer.scrollTop - outerPos, changes, before, after:toc(), trace
       };
     };
     return { x, y, iframe:!!frame, room:box.scrollHeight - box.clientHeight - pos };
@@ -107,10 +114,52 @@ async function measure(page, format, speed, { edge = false, dy = 120, count = 1 
   assert.ok(point.room >= dy * count * speed, 'Too close to the end of ' + format);
   await page.mouse.move(point.x, point.y);
   for (let i = 0; i < count; i++) await page.mouse.wheel(0, dy);
-  await page.waitForTimeout(450);
+  await page.waitForTimeout(phase === 'early' ? 1200 : 450);
   const result = await page.evaluate(() => window.finishProbe());
-  console.log('WHEEL', JSON.stringify({ engine, format, speed, edge, dy, count, ...result }));
+  if (format !== 'epub') { delete result.before; delete result.after; delete result.trace; }
+  console.log('WHEEL', JSON.stringify({ engine, format, speed, edge, dy, count, phase, ...result }));
   assert.ok(result.trusted && result.n > 0, 'No trusted wheel event in ' + format);
+}
+
+// Distinguish the automatic px/s setting from wheel sensitivity. Measure
+// against the same animation timestamps the reader receives, including stalls.
+async function autoSpeed(page, format, speed) {
+  await page.click('#open-settings');
+  const range = page.locator('#setting-auto-scroll-speed');
+  await range.press('Home');
+  for (let n = 20; n < speed; n += 10) await range.press('ArrowRight');
+  assert.equal(await range.inputValue(), String(speed));
+  await page.click('#settings-save');
+  await page.waitForTimeout(300);
+  const values = await page.evaluate(async () => {
+    const box = document.querySelector('.epub-container') || document.querySelector('#reader-viewport');
+    const toggle = document.querySelector('#auto-scroll-toggle');
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const pos = box.scrollTop;
+    toggle.click();
+    const start = await frame();
+    let end = start, frames = 0, effectiveMs = 0;
+    while (end - start < 2000) {
+      const now = await frame();
+      effectiveMs += Math.min(100, now - end);
+      end = now;
+      frames++;
+    }
+    const active = toggle.getAttribute('aria-pressed') === 'true';
+    if (active) toggle.click();
+    return { frames, ms:Math.round(end - start), effectiveMs:Math.round(effectiveMs),
+      moved:box.scrollTop - pos, active };
+  });
+  console.log('AUTO', JSON.stringify({ engine, format, speed, ...values }));
+}
+
+async function goToChapter(page, chapter) {
+  await page.click('[data-toc-index="' + (chapter - 1) + '"]');
+  await page.waitForFunction(title => [...document.querySelectorAll('.epub-container iframe')].some(f => {
+    const rect = f.getBoundingClientRect();
+    const host = document.querySelector('.epub-container').getBoundingClientRect();
+    return f.contentDocument?.title === title && rect.top < host.top + host.height / 2 && rect.bottom > host.bottom;
+  }), 'Глава ' + chapter);
 }
 
 async function run(page) {
@@ -119,6 +168,7 @@ async function run(page) {
   await page.bringToFront();
   console.log('ENGINE', await page.evaluate(() => [navigator.userAgent, devicePixelRatio]));
   await page.waitForSelector('#book-list .book-item.active');
+  const epubId = await page.getAttribute('#book-list .book-item.active', 'data-book-id');
   const ids = await page.locator('#book-list .book-item').evaluateAll(nodes =>
     Object.fromEntries(nodes.map(el => [el.querySelector('strong').textContent, el.dataset.bookId])));
   for (const format of Object.keys(data)) {
@@ -132,33 +182,55 @@ async function run(page) {
       await measure(page, format, speed);
     }
     if (format === 'epub' || format === 'txt') {
-      for (const speed of [0.75, 1.5]) {
+      for (const speed of [0.75, 1, 1.5]) {
         await settings(page, speed, false);
         await measure(page, format, speed, { edge:true });
         await measure(page, format, speed, { dy:1, count:8 });
+        await measure(page, format, speed, { dy:-1, count:8 });
         await measure(page, format, speed, { dy:-120 });
       }
+      for (const speed of [20, 60]) await autoSpeed(page, format, speed);
     }
     if (format === 'epub') {
       await page.click('[data-panel="toc"]');
-      await page.click('[data-toc-index="1"]');
-      await page.waitForFunction(() => [...document.querySelectorAll('.epub-container iframe')].some(f => {
-        const rect = f.getBoundingClientRect();
-        const host = document.querySelector('.epub-container').getBoundingClientRect();
-        return f.contentDocument?.title === 'Глава 2' && rect.top < host.top + host.height / 2 && rect.bottom > host.bottom;
-      }));
+      await goToChapter(page, 2);
       for (const speed of [0.75, 1.5]) {
         await settings(page, speed);
         await measure(page, format, speed);
       }
+      // Control for speed and theme changes. Send the first tick as soon
+      // as the chapter is visible and repeat after the TOC marks it active.
+      for (const speed of [1.5, 0.75]) {
+        await goToChapter(page, 1);
+        await page.waitForSelector('.toc-item.active[data-toc-index="0"]');
+        await settings(page, speed);
+        await page.waitForTimeout(400);
+        await goToChapter(page, 2);
+        await measure(page, format, speed, { phase:'early', wait:0 });
+        await page.waitForSelector('.toc-item.active[data-toc-index="1"]');
+        await measure(page, format, speed, { phase:'settled', wait:700 });
+      }
     }
   }
+  await page.click('[data-book-id="' + epubId + '"]');
+  await page.waitForSelector('.epub-container iframe');
+  await page.waitForSelector('#auto-scroll-toggle:enabled');
+  await page.click('#open-settings');
+  const speed = Number(await page.inputValue('#setting-scroll-speed'));
+  console.log('REOPEN', engine, 'epub', speed);
+  await page.click('#settings-modal .secondary-button');
+  await measure(page, 'epub', speed);
 }
 
 try {
   const page = await launch();
-  try { await run(page); }
-  catch (error) {
+  try {
+    await run(page);
+    if (engine === 'chrome') {
+      await catalogCost(app);
+      for (const [count, covers] of [[100,0],[1000,0],[1000,100]]) await saveCost(count, covers);
+    }
+  } catch (error) {
     console.error('PROBE', await page.evaluate(() =>
       ['book-title','footer-status','toast'].map(id => document.getElementById(id)?.textContent)));
     throw error;
