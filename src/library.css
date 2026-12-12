@@ -74,6 +74,8 @@ body.in-library :is(.library-tools,.book-list,.side-tabs,.side-panel) { display:
 }
 .catalog-cover {
   --tone:#275254; position:relative; display:grid; place-items:center; overflow:hidden;
+  /* Keep the image above its placeholder but below the format badge and actions. */
+  isolation:isolate;
   border-radius:4px 8px 8px 4px; width:100%; aspect-ratio:3/4; container-type:inline-size;
   background:linear-gradient(100deg,#0003,transparent 9%,#fff1 70%,transparent),var(--tone);
   box-shadow:0 6px 14px #0002,inset 0 0 0 1px #ffffff18;

@@ -24,6 +24,21 @@ async function createPage(size) {
       status:['reading','reading','unread','finished'][i%4], favorite:i%3===0,
       progress:[.64,.21,0,1][i%4], addedAt:10000-i, lastRead:i===0 ? 20000 : 0, readingSeconds:0
     }));
+    if (count === 2) {
+      // Opaque covers exercise the image layer that letter placeholders don't have.
+      const canvas = document.createElement('canvas');
+      canvas.width = 180;
+      canvas.height = 240;
+      const ctx = canvas.getContext('2d');
+      for (const [i, book] of initial.entries()) {
+        const gradient = ctx.createLinearGradient(0,0,180,240);
+        gradient.addColorStop(0, i ? '#173259' : '#f6e8cd');
+        gradient.addColorStop(1, i ? '#397b8a' : '#a35942');
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0,0,180,240);
+        book.coverDataUrl = canvas.toDataURL();
+      }
+    }
     if (count > titles.length) initial.at(-1).title = '<em>Последняя</em> ' + 'длинное название '.repeat(16);
     let menu, importCount = 0;
     window.reads = [];
@@ -97,6 +112,27 @@ try {
 
   const small = await createPage(2);
   await small.click('#open-library');
+  const covered = small.locator('#catalog-results[data-layout=grid] .catalog-card');
+  assert.equal(await covered.count(),2);
+  for (const card of await covered.all()) {
+    await card.locator('.catalog-cover img').evaluate(image => image.decode());
+    for (const selector of ['.catalog-options','.catalog-type']) {
+      const front = await card.locator(selector).evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2) === el;
+      });
+      assert.ok(front, selector + ' must be above the decoded cover');
+    }
+  }
+  await small.click('[data-actions="demo-book-1"]');
+  await small.waitForSelector('#catalog-delete');
+  await mkdir('catalog-previews',{recursive:true});
+  await small.locator('#library-view').screenshot({path:'catalog-previews/cover-actions.png',animations:'disabled'});
+  await small.click('#catalog-delete');
+  assert.equal(await small.innerText('#delete-title'),'Удалить «Орбита»?');
+  await small.click('#delete-cancel');
+  assert.deepEqual(await small.evaluate(()=>window.reads),['demo-book-0']);
+  console.log('PASS grid badges and actions above decoded covers, correct removal target without opening the book');
   await small.click('button[data-layout="list"]');
   await small.fill('#catalog-query','Орбита');
   assert.equal(await small.locator('.catalog-card').count(),1);
@@ -194,7 +230,6 @@ try {
   await page.click('#open-library');
   await page.waitForSelector('#catalog-query');
   await page.evaluate(()=>document.querySelector('#toast').classList.remove('show'));
-  await mkdir('catalog-previews',{recursive:true});
   for (const [theme,width,height,layout] of [
     ['dark',1440,940,'grid'],['light',1050,680,'list'],['sepia',1050,680,'grid']
   ]) {

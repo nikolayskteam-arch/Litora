@@ -137,7 +137,7 @@ function updateHeader() {
   const book = state.current;
   $('book-title').textContent = book ? (book.title || book.name) : 'Добро пожаловать в Litora';
   $('book-author').textContent = book ? (book.author || formatLabel(book.format)) : 'ТВОЯ ЛИЧНАЯ БИБЛИОТЕКА';
-  $('footer-format').textContent = book ? formatLabel(book.format) : 'LITORA 1.12.0';
+  $('footer-format').textContent = book ? formatLabel(book.format) : 'LITORA 1.12.1';
   $('book-search').disabled = !state.ready || !book || book.format === 'cbz';
   $('search-next').disabled = $('book-search').disabled;
   $('font-down').disabled = $('font-up').disabled = !book || ['pdf','cbz'].includes(book.format);
@@ -3329,7 +3329,7 @@ async function init() {
     setUndo(data.undo);
     state.settings = { ...DEFAULTS, ...(data.settings || {}) };
     await window.litora.rendererReady();
-    $('about-version').textContent = data.version || '1.12.0';
+    $('about-version').textContent = data.version || '1.12.1';
     applySettings();
     updateHeader();
     $('open-library').disabled = false;

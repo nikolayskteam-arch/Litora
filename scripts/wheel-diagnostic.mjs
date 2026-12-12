@@ -54,6 +54,9 @@ async function launch() {
     }
     const { added } = await library.addFiles(files);
     added[0].lastRead = 1;
+    // Exercise the same cached image path as an EPUB reopened from a portable library.
+    added.find(book => book.format === 'epub').coverDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
     assert.ok(await library.save({ generation:(await library.snapshot()).generation, books:added }));
     const env = { ...process.env, PORTABLE_EXECUTABLE_DIR:dir };
     delete env.LITORA_DEV_SERVER_URL;
@@ -259,6 +262,8 @@ async function run(page) {
   await measure(page, 'epub', speed);
   if (engine === 'electron') {
     await page.click('#open-library');
+    const cover = page.locator('[data-open="' + epubId + '"] .catalog-cover img');
+    await cover.evaluate(image => image.decode());
     await page.click('[data-actions="' + epubId + '"]');
     console.log('MENU',await page.evaluate(() => [document.activeElement?.id,document.querySelector('#book-actions').matches(':popover-open')]));
     await page.click('#catalog-delete');
@@ -272,8 +277,9 @@ async function run(page) {
     assert.equal(await page.innerText('#catalog-return'), 'К началу');
     await page.click('#undo-delete');
     await page.waitForSelector('[data-open="' + epubId + '"]');
+    await cover.evaluate(image => image.decode());
     assert.equal(await page.locator('.catalog-card').count(), Object.keys(data).length);
-    console.log('PASS Electron remove and undo via IPC');
+    console.log('PASS Electron remove and undo via IPC with a cached EPUB cover');
   }
 }
 

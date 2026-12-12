@@ -1,3 +1,7 @@
+## 1.12.1 — Cover actions in the library grid
+
+- Keep the actions menu and format badge visible above loaded cover images. Test the menu in Chrome and remove and restore a covered EPUB in Electron.
+
 ## 1.12.0 — Reading motion and library performance
 
 - Adjust wheel distance for all books or just the current book. Keep fractional steps, support reduced motion and give user input priority over EPUB alignment.
