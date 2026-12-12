@@ -38,7 +38,7 @@ function parseState(parsed, local = false) {
     if (!book || !entry.file || book.file !== entry.file || ids.has(book.id)) {
       throw new Error('Некорректная или повторяющаяся запись книги в library.json');
     }
-    if (local && /^[a-f0-9]{64}$/.test(entry.coverKey || '')) book.coverKey = entry.coverKey;
+    if (local && typeof entry.coverKey === 'string' && /^[a-f0-9]{64}$/.test(entry.coverKey)) book.coverKey = entry.coverKey;
     ids.add(book.id);
     book.sha256 = book.sha256.toLowerCase();
     return book;
@@ -118,9 +118,10 @@ function createStore(root, options = {}) {
   const backup = file + '.bak';
   let queue = Promise.resolve();
   let generation = 0;
+  const missingCovers = new Set();
 
   const coverDir = path.join(root, 'covers');
-  const coverFile = key => path.join(coverDir, key + '.url');
+  const coverFile = key => path.join(coverDir, key + '.cover');
   const digest = data => crypto.createHash('sha256').update(data).digest('hex');
   const records = state => [...(Array.isArray(state?.books) ? state.books : []),
     ...(state?.undo?.book ? [state.undo.book] : [])];
@@ -134,6 +135,7 @@ function createStore(root, options = {}) {
       try {
         await fs.mkdir(coverDir, { recursive:true });
         await atomicWrite(coverFile(coverKey), temp => fs.writeFile(temp, book.coverDataUrl));
+        missingCovers.delete(coverKey);
       } catch { return book; }
     }
     return { ...book, coverDataUrl:'', coverKey };
@@ -145,6 +147,7 @@ function createStore(root, options = {}) {
       const data = await fs.readFile(coverFile(coverKey), 'utf8');
       if (digest(data) === coverKey) book.coverDataUrl = safeCoverDataUrl(data);
     } catch { /* Missing cache entries are regenerated when the book opens. */ }
+    if (!book.coverDataUrl) missingCovers.add(coverKey);
     return book;
   }
 
@@ -448,7 +451,7 @@ function createStore(root, options = {}) {
         if (!edit) return b;
         const cleaned = cleanBook({ ...edit, id: b.id, file: b.file, name: b.name, format: b.format, sha256: b.sha256 });
         if (!cleaned) throw new Error('Некорректные данные книги');
-        if (b.coverKey && (!cleaned.coverDataUrl || digest(cleaned.coverDataUrl) === b.coverKey)) {
+        if (b.coverKey && (!cleaned.coverDataUrl || (!missingCovers.has(b.coverKey) && digest(cleaned.coverDataUrl) === b.coverKey))) {
           cleaned.coverKey = b.coverKey;
           cleaned.coverDataUrl = '';
         } else if (edit.coverDataUrl === undefined) cleaned.coverDataUrl = b.coverDataUrl;

@@ -769,6 +769,22 @@ function blobToDataUrl(blob) {
     reader.readAsDataURL(blob);
   });
 }
+async function coverThumbnail(blob) {
+  // Limit both the pixel dimensions and the amount of data sent with the library.
+  if (!blob.size || blob.size > 24 * 1024 * 1024) return '';
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(blob);
+    const scale = Math.min(1,384 / bitmap.width,512 / bitmap.height);
+    if (scale === 1 && blob.size < 180000) return blobToDataUrl(blob);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+    return canvas.toDataURL('image/webp',.84);
+  } catch { return blobToDataUrl(blob); }
+  finally { bitmap?.close(); }
+}
 function imageMimeFromName(name) {
   const ext = String(name || '').split('.').pop().toLowerCase();
   return ({ jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', gif:'image/gif', webp:'image/webp', avif:'image/avif' })[ext] || 'application/octet-stream';
@@ -954,7 +970,7 @@ async function openEpub(bytes, bookRecord, sequence) {
       const response = await fetch(coverUrl);
       if (response.ok) {
         const blob = await response.blob();
-        if (/^image\/(?:png|jpeg|gif|webp|avif)$/i.test(blob.type)) bookRecord.coverDataUrl = await blobToDataUrl(blob);
+        if (/^image\/(?:png|jpeg|gif|webp|avif)$/i.test(blob.type)) bookRecord.coverDataUrl = await coverThumbnail(blob);
       }
     }
   } catch (err) { console.warn('EPUB cover could not be loaded', err); }
@@ -1394,8 +1410,12 @@ async function openCbz(bytes, sequence) {
       image.dataset.loaded = 'true';
       image.src = url;
       if (index === 0 && !state.current.coverDataUrl) {
-        const cover = await blobToDataUrl(blob);
-        if (sequence === state.openSequence && state.current) state.current.coverDataUrl = cover;
+        const cover = await coverThumbnail(blob);
+        if (cover && sequence === state.openSequence && state.current) {
+          state.current.coverDataUrl = cover;
+          persistState();
+          if (state.view === 'reader') renderLibrary();
+        }
       }
     })().catch(error => {
       failed = true;
@@ -2619,18 +2639,24 @@ async function removeBook(id, generation) {
     saveProgress();
     await flushState();
     const undo = await window.litora.deleteBook(id, generation);
-    if (!undo || generation !== state.generation) {
-      throw new Error('Книга уже отсутствует или библиотека изменилась. Удаление не подтверждено.');
+    let latest;
+    if (!undo) {
+      latest = await window.litora.getInitialData();
+      if (latest.generation !== generation || latest.books.some(b => b.id === id)) {
+        throw new Error('Книга уже отсутствует или библиотека изменилась. Удаление не подтверждено.');
+      }
     }
+    if (generation !== state.generation) throw new Error('Библиотека изменилась. Повторите удаление.');
     saves.forget(id);
     state.books = state.books.filter(book => book.id !== id);
     if (state.returnBookId === id) { state.returnBookId = null; state.readerPlace = null; }
     if (state.current?.id === id) showWelcome();
-    setUndo(undo);
+    setUndo(undo || latest?.undo);
     $('delete-modal').close();
     renderLibrary();
     if (state.view === 'library') catalog.removed(id);
-    else $('undo-delete').focus({preventScroll:true});
+    else (state.undo ? $('undo-delete') : $('open-library')).focus({preventScroll:true});
+    if (!undo) toast('Книги уже нет в библиотеке. Список обновлён.');
   } catch (error) {
     $('delete-error').textContent = error.message || 'Не удалось удалить книгу';
   } finally {
@@ -3278,13 +3304,13 @@ function handleReaderKey(event) {
   }
   if (event.key === 'PageDown' || event.key === 'PageUp' || event.key === ' ' || event.code === 'Space') {
     event.preventDefault();
-    if (state.autoScrollActive) stopAutoScroll();
+    manualInput();
     void moveReaderPage(event.key === 'PageUp' || event.shiftKey ? -1 : 1);
     return;
   }
   if (event.key === 'Home' || event.key === 'End') {
     event.preventDefault();
-    if (state.autoScrollActive) stopAutoScroll();
+    manualInput();
     void navigateReaderToEdge(event.key === 'Home' ? 0 : 1).catch(error => {
       console.warn('Reader edge navigation failed', error);
       toast('Не удалось перейти к границе книги');

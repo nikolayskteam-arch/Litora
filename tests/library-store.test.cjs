@@ -484,3 +484,19 @@ test('inline covers migrate on write, remain in exports and survive previous-man
   await other.importZip(zipPath);
   assert.equal((await other.snapshot()).books[0].coverDataUrl,cover);
 });
+
+test('a missing cover can be regenerated and unrelated edits leave it intact', async t => {
+  const { store, root, add } = await library(t);
+  const title = await add('repair-cover.txt');
+  const cover = 'data:image/png;base64,QUJD';
+  const save = edits => store.save({generation:0,books:[{...title,...edits}]});
+  await save({coverDataUrl:cover});
+  const dir = path.join(root,'covers');
+  await fs.unlink(path.join(dir,(await fs.readdir(dir))[0]));
+  assert.equal((await store.snapshot()).books[0].coverDataUrl,'');
+  await save({coverDataUrl:cover});
+  const {coverDataUrl, ...edit} = (await store.snapshot()).books[0];
+  assert.equal(coverDataUrl,cover);
+  await store.save({generation:0,books:[{...edit,position:30}]});
+  assert.equal((await store.snapshot()).books[0].coverDataUrl,cover);
+});

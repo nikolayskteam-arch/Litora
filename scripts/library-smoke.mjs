@@ -19,7 +19,7 @@ async function createPage(size) {
     const authors = ['Ева Ветрова','Марк Белов','Анна Лесина','Илья Полян','Ольга Снежная','Алексей Лист'];
     const initial = Array.from({length:count},(_,i) => ({
       id:'demo-book-'+i, title:titles[i] || 'Книга '+i,
-      name:'book-'+i+'.txt', format:['txt','pdf','fb2','txt','epub','md'][i%6],
+      name:'book-'+i+'.txt', format:count===2 ? 'txt' : ['txt','pdf','fb2','txt','epub','md'][i%6],
       author:authors[i%6], bookmarks:[], collection:['Проза','Фантастика','Путешествия',''][i%4],
       status:['reading','reading','unread','finished'][i%4], favorite:i%3===0,
       progress:[.64,.21,0,1][i%4], addedAt:10000-i, lastRead:i===0 ? 20000 : 0, readingSeconds:0
@@ -38,6 +38,22 @@ async function createPage(size) {
         if (window.holdRead === id) await new Promise(resolve => {window.completeRead = resolve;});
         const text = ('Текст книги ' + id + '. Длинный абзац для проверки позиции.\n\n').repeat(220);
         return {bytes:new TextEncoder().encode(text)};
+      },
+      deleteBook:async (id,generation) => {
+        if (window.failDelete) return false;
+        if (window.diskError) throw new Error('test disk error');
+        const index = window.saved.books.findIndex(b => b.id === id);
+        if (index < 0 || generation !== window.saved.generation) return false;
+        const [book] = window.saved.books.splice(index,1);
+        window.undo = {index,book};
+        return {token:'undo',title:book.title};
+      },
+      restoreBook:async token => {
+        if (token !== 'undo' || !window.undo) return false;
+        const result = window.undo;
+        window.saved.books.splice(result.index,0,result.book);
+        window.undo = null;
+        return structuredClone(result);
       },
       pickBooks:async () => ({
         newCount:2,
@@ -78,6 +94,70 @@ try {
   assert.ok(await empty.isVisible('#welcome-screen'));
   await empty.close();
   console.log('PASS empty library and welcome return');
+
+  const small = await createPage(2);
+  await small.click('#open-library');
+  await small.click('button[data-layout="list"]');
+  await small.fill('#catalog-query','Орбита');
+  await small.click('.catalog-options');
+  await small.click('#catalog-delete');
+  assert.equal(await small.evaluate(() => document.activeElement.id),'delete-cancel');
+  await small.keyboard.press('Escape');
+  await small.waitForSelector('#delete-modal',{state:'hidden'});
+  assert.equal(await small.locator('.catalog-card').count(),1);
+  await small.click('.catalog-options');
+  await small.click('#catalog-delete');
+  await small.evaluate(()=>{window.failDelete=true;});
+  await small.click('#delete-confirm');
+  await small.waitForFunction(()=>document.querySelector('#delete-error').textContent.includes('не подтверждено'));
+  await small.evaluate(()=>{window.failDelete=false;window.diskError=true;});
+  await small.click('#delete-confirm');
+  await small.waitForFunction(()=>document.querySelector('#delete-error').textContent.includes('test disk error'));
+  assert.equal(await small.locator('.catalog-card').count(),1);
+  await small.evaluate(()=>{window.diskError=false;});
+  await small.click('#delete-confirm');
+  await small.waitForSelector('#empty-reset');
+  assert.equal(await small.inputValue('#catalog-query'),'Орбита');
+  assert.equal(await small.innerText('#catalog-return'),'К чтению');
+  await small.click('#undo-delete');
+  await small.waitForSelector('.catalog-card');
+  assert.deepEqual(await small.evaluate(()=>window.reads),['demo-book-0']);
+  await small.click('#catalog-return');
+  await small.click('[data-panel="details"]');
+  await small.click('#delete-book');
+  await small.click('#delete-confirm');
+  await small.waitForSelector('#welcome-screen');
+  await small.click('#undo-delete');
+  await small.waitForSelector('[data-book-id="demo-book-0"]');
+  await small.click('[data-book-id="demo-book-0"]');
+  await small.waitForSelector('#auto-scroll-toggle:enabled');
+  await small.click('#open-settings');
+  await small.selectOption('#scroll-scope','all');
+  await small.selectOption('#setting-scroll-speed','2');
+  await small.click('#settings-save');
+  await small.click('[data-book-id="demo-book-1"]');
+  await small.waitForSelector('#auto-scroll-toggle:enabled');
+  await small.click('#open-settings');
+  assert.equal(await small.inputValue('#setting-scroll-speed'),'2');
+  await small.selectOption('#setting-scroll-speed','0.75');
+  await small.click('#settings-save');
+  await small.click('[data-book-id="demo-book-0"]');
+  await small.waitForSelector('#auto-scroll-toggle:enabled');
+  await small.click('#open-settings');
+  assert.equal(await small.inputValue('#setting-scroll-speed'),'2');
+  await small.click('#settings-modal .secondary-button');
+  await small.click('[data-book-id="demo-book-1"]');
+  await small.waitForSelector('#auto-scroll-toggle:enabled');
+  await small.click('#open-settings');
+  assert.equal(await small.inputValue('#setting-scroll-speed'),'0.75');
+  await small.selectOption('#scroll-scope','all');
+  assert.equal(await small.inputValue('#setting-scroll-speed'),'2');
+  await small.click('#settings-save');
+  await small.emulateMedia({reducedMotion:'reduce'});
+  await small.waitForFunction(()=>!document.body.classList.contains('smooth-scroll'));
+  assert.deepEqual(errors,[]);
+  await small.close();
+  console.log('PASS cancellation, negative result, disk failure, retry, filters, delete other and current, undo');
 
   const page = await createPage(1000);
   const position = await page.locator('#reader-viewport').evaluate(el=>el.scrollTop);
