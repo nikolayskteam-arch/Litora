@@ -1,0 +1,37 @@
+name: Publish Litora 1.11.0 build 100
+
+on:
+  push:
+    branches: ['release/publish-1.11.0-build100']
+    paths: ['.github/workflows/publish-build100.yml']
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download and verify original build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/litora-build100"
+          gh run download 48898637100 --name Litora-1.11.0-Portable-Windows-x64 --dir "$RUNNER_TEMP/litora-build100"
+          cd "$RUNNER_TEMP/litora-build100"
+          test -f Litora-1.11.0-x64-Portable.exe
+          echo '430cf86c8905c0b9a4414adee0e32a54fda16971378721b1815ce5ff80141760  Litora-1.11.0-x64-Portable.exe' | sha256sum --check
+      - name: Publish preliminary release
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create v1.11.0-preview.100 "$RUNNER_TEMP/litora-build100/Litora-1.11.0-x64-Portable.exe" \
+            --target db89ee5f00138131fc6d44146ad0b3e8a2660998 \
+            --title 'Litora 1.11.0 (build 100)' \
+            --notes 'Portable Windows x64, original successful Actions build #100 from PR #23. Preliminary build for testing; PR has not been merged.' \
+            --prerelease
