@@ -236,11 +236,11 @@ function renderSidePanel() {
   const words = state.currentWordCount || 0;
   const mins = words ? Math.max(1, Math.ceil(words/220)) : 0;
   el.innerHTML = `
-    <div class="detail-card"><strong>${escapeHtml(book.title || book.name)}</strong><p>${escapeHtml(book.author || 'Автор не указан')}<br>${formatLabel(book.format)} · ${words.toLocaleString('ru-RU')} слов</p></div>
+    <div class="detail-card"><strong>${escapeHtml(book.title || book.name)}</strong><p>${escapeHtml(book.author || 'Автор не указан')}<br>${formatLabel(book.format)} · <span class="detail-words">${words.toLocaleString('ru-RU')}</span> слов</p></div>
     <div class="detail-stat"><span>Прогресс</span><b>${Math.round((book.progress||0)*100)}%</b></div>
     <div class="detail-stat"><span>Время чтения</span><b>${formatDuration(book.readingSeconds)}</b></div>
     <div class="detail-stat"><span>Закладки</span><b>${(book.bookmarks||[]).length}</b></div>
-    <div class="detail-stat"><span>Примерное время</span><b>${mins ? `${mins} мин` : '—'}</b></div>
+    <div class="detail-stat"><span>Примерное время</span><b class="detail-minutes">${mins ? `${mins} мин` : '—'}</b></div>
     <div class="detail-card">
       <label class="field-label" for="book-status">Статус книги</label>
       <select id="book-status"><option value="unread">В планах</option><option value="reading">Читаю</option><option value="finished">Прочитана</option></select>
@@ -260,6 +260,8 @@ function resetReader() {
   state.ready = false;
   state.searchSequence++;
   state.searchQuery = '';
+  state.epubTextCache = new Map();
+  state.pdfSearchPage = null;
   $('book-search').value = '';
   state.pdfResize?.disconnect();
   state.pdfResize = null;
@@ -429,6 +431,7 @@ function restoreHtmlHighlights() {
   const indexes = new Map();
   for (const bm of state.current.bookmarks || []) {
     if (bm.start == null && !bm.quote) continue;
+    if (bm.page && state.pdf && !state.pdfPageStates.get(bm.page)?.textLayerRendered) continue;
     const range = bookmarkRange(bm, indexes);
     if (range) highlightRange(range,bm.color);
   }
@@ -946,7 +949,7 @@ async function openEpub(bytes, bookRecord, sequence) {
   if (creator) bookRecord.author = Array.isArray(creator) ? creator.join(', ') : creator;
   let coverUrl = '';
   try {
-    coverUrl = await book.coverUrl();
+    if (!bookRecord.coverDataUrl) coverUrl = await book.coverUrl();
     if (coverUrl) {
       const response = await fetch(coverUrl);
       if (response.ok) {
@@ -1099,9 +1102,106 @@ function applyEpubTheme() {
     state.rendition.themes.override('line-height',String(s.lineHeight),true);
   } catch (err) { console.warn('Не удалось применить оформление EPUB', err); }
 }
+function pdfGeometry(page, available) {
+  const scale = Math.min(1.25, available / page.getViewport({ scale:1 }).width);
+  return page.getViewport({ scale });
+}
+
+function sizePdfPage(entry, viewport) {
+  const { wrapper, textLayer } = entry;
+  entry.viewport = viewport;
+  entry.pixelWidth = Math.ceil(viewport.width);
+  entry.pixelHeight = Math.ceil(viewport.height);
+  wrapper.style.width = viewport.width + 'px';
+  wrapper.style.aspectRatio = viewport.width + ' / ' + viewport.height;
+  wrapper.style.setProperty('--scale-factor', String(viewport.scale));
+  textLayer.style.width = viewport.width + 'px';
+  textLayer.style.height = viewport.height + 'px';
+}
+
+// A saved page can be shown before any of the preceding pages are parsed.
+async function ensurePdfPage(entry) {
+  if (entry.page) return entry.page;
+  if (!entry.loading) {
+    entry.loading = state.pdf.getPage(entry.number).then(page => {
+      if (entry.sequence !== state.openSequence) return null;
+      entry.page = page;
+      const viewport = pdfGeometry(page, entry.available);
+      if (viewport.width !== entry.viewport.width || viewport.height !== entry.viewport.height) {
+        const container = $('reader-viewport');
+        const rect = entry.wrapper.getBoundingClientRect();
+        const above = rect.bottom <= container.getBoundingClientRect().top;
+        sizePdfPage(entry,viewport);
+        if (above && state.ready) {
+          const delta = entry.wrapper.getBoundingClientRect().height - rect.height;
+          if (delta) container.scrollBy({top:delta,behavior:'instant'});
+        }
+      }
+      return page;
+    }).finally(() => { entry.loading = null; });
+  }
+  return entry.loading;
+}
+
+async function pdfContent(entry) {
+  if (!entry.contentTask) {
+    entry.contentTask = ensurePdfPage(entry).then(page => page?.getTextContent())
+      .finally(() => { entry.contentTask = null; });
+  }
+  return entry.contentTask;
+}
+async function pdfText(entry) {
+  if (entry.text !== undefined) return entry.text;
+  const content = await pdfContent(entry);
+  if (!content) return '';
+  const text = content.items.map(item => item.str || '').join('');
+  if (entry.sequence === state.openSequence && entry.text === undefined) {
+    entry.words = countWords(content.items.map(item => item.str || '').join(' '));
+    if (state.pdfTextSize + text.length <= 8_000_000) {
+      entry.text = text;
+      state.pdfTextSize += text.length;
+    }
+  }
+  return text;
+}
+
+async function indexPdf(sequence) {
+  let words = 0;
+  const entries = [...state.pdfPageStates.values()];
+  for (let i=0; i<entries.length; i+=4) {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    if (sequence !== state.openSequence) return;
+    const batch = entries.slice(i,i+4);
+    await Promise.allSettled(batch.map(pdfText));
+    if (sequence !== state.openSequence) return;
+    for (const entry of batch) words += entry.words || 0;
+  }
+  state.currentWordCount = words;
+  if (state.activePanel === 'details') {
+    const count = document.querySelector('#side-panel .detail-words');
+    const duration = document.querySelector('#side-panel .detail-minutes');
+    if (count) count.textContent = words.toLocaleString('ru-RU');
+    if (duration) duration.textContent = words ? Math.ceil(words/220) + ' мин' : '—';
+  }
+}
+
+function pdfAnchor() {
+  const container = $('reader-viewport');
+  const top = container.getBoundingClientRect().top;
+  let low = 1, high = state.pdf.numPages;
+  while (low < high) {
+    const mid = Math.floor((low+high)/2);
+    if (state.pdfPageStates.get(mid).wrapper.getBoundingClientRect().bottom <= top) low = mid+1;
+    else high = mid;
+  }
+  const rect = state.pdfPageStates.get(low).wrapper.getBoundingClientRect();
+  return { page:low, fraction:(top - rect.top) / Math.max(1,rect.height) };
+}
+
 async function renderPdfPage(pageNumber) {
   const pageState = state.pdfPageStates.get(pageNumber);
   if (!pageState || pageState.rendered) return null;
+  if (!await ensurePdfPage(pageState) || pageState.sequence !== state.openSequence || pageState.rendered) return null;
   if (pageState.renderTask) return pageState.renderTask.promise;
   if (!pageState.canvas.width || !pageState.canvas.height) {
     pageState.canvas.width = pageState.pixelWidth;
@@ -1144,7 +1244,7 @@ async function renderPdfTextLayer(pageNumber, textContent = null) {
   if (pageState.textLayerTask) return pageState.textLayerTask;
   const sequence = pageState.sequence;
   pageState.textLayerTask = (async () => {
-    const content = textContent || await pageState.page.getTextContent();
+    const content = textContent || await pdfContent(pageState);
     if (sequence !== state.openSequence) return;
     pageState.textLayer.replaceChildren();
     try {
@@ -1168,9 +1268,11 @@ async function renderPdfTextLayer(pageNumber, textContent = null) {
     }
     pageState.textLayerRendered = true;
     if (state.ready) {
+      let index;
       for (const mark of state.current.bookmarks || []) {
         if (mark.page !== pageNumber) continue;
-        const range = findQuoteRange(pageState.wrapper, mark);
+        index ||= textIndex(pageState.wrapper);
+        const range = findQuoteRange(pageState.wrapper, mark, index);
         if (range) highlightRange(range, mark.color);
       }
     }
@@ -1188,8 +1290,13 @@ async function openPdf(bytes, sequence) {
   if (sequence !== state.openSequence) { try { await pdfDocument.destroy(); } catch {} return; }
   state.pdf = pdfDocument;
   const viewportRoot = $('reader');
-  const scale = 1.25;
-  let wordCount = 0;
+  const available = Math.max(320, viewportRoot.clientWidth - 88);
+  const number = Math.max(1,Math.min(pdfDocument.numPages, state.current.pdfAnchor?.page ||
+    1 + Math.floor((state.current.progress || 0) * (pdfDocument.numPages - 1))));
+  const initial = await pdfDocument.getPage(number);
+  if (sequence !== state.openSequence) return;
+  const estimate = pdfGeometry(initial,available);
+  state.pdfTextSize = 0;
   state.pdfResize = new ResizeObserver(entries => {
     if (sequence !== state.openSequence) return;
     for (const { target, contentRect } of entries) {
@@ -1204,6 +1311,7 @@ async function openPdf(bytes, sequence) {
       for (const entry of entries) {
         const pageNumber = Number(entry.target.dataset.page);
         const pageState = state.pdfPageStates.get(pageNumber);
+        if (pageState) pageState.visible = entry.isIntersecting;
         if (entry.isIntersecting && pageState) {
           pageState.evictWhenDone = false;
           void renderPdfPage(pageNumber).catch(err => console.error('PDF page render failed', err));
@@ -1223,45 +1331,31 @@ async function openPdf(bytes, sequence) {
       }
     }, { root:$('reader-viewport'), rootMargin:'900px 0px' });
   }
-  for (let pageNum=1; pageNum<=state.pdf.numPages; pageNum++) {
-    if (sequence !== state.openSequence) return;
-    const page = await state.pdf.getPage(pageNum);
-    if (sequence !== state.openSequence) return;
-    const baseViewport = page.getViewport({ scale:1 });
-    const availableWidth = Math.max(320, $('reader').clientWidth - 88);
-    const pageScale = Math.min(scale, availableWidth / baseViewport.width);
-    const viewport = page.getViewport({ scale:pageScale });
+  const fragment = document.createDocumentFragment();
+  for (let pageNum=1; pageNum<=pdfDocument.numPages; pageNum++) {
     const wrapper = document.createElement('div');
     wrapper.className = 'pdf-page';
     wrapper.dataset.page = String(pageNum);
-    wrapper.style.width = `${viewport.width}px`;
-    wrapper.style.aspectRatio = `${viewport.width} / ${viewport.height}`;
-    wrapper.style.setProperty('--scale-factor', String(pageScale));
     const canvas = document.createElement('canvas');
-    canvas.width = 0;
-    canvas.height = 0;
-    wrapper.appendChild(canvas);
+    canvas.width = canvas.height = 0;
     const textLayer = document.createElement('div');
     textLayer.className = 'pdf-text-layer';
-    textLayer.style.width = `${viewport.width}px`;
-    textLayer.style.height = `${viewport.height}px`;
-    wrapper.appendChild(textLayer);
-    viewportRoot.appendChild(wrapper);
-    state.pdfPageStates.set(pageNum, { page, viewport, canvas, wrapper, textLayer, sequence, pixelWidth:Math.ceil(viewport.width), pixelHeight:Math.ceil(viewport.height), rendered:false, renderTask:null, evictWhenDone:false, textLayerRendered:false, textLayerTask:null, keepTextLayer:false });
-    state.pdfResize.observe(wrapper);
-    if (state.pdfObserver) state.pdfObserver.observe(wrapper);
-    const textContent = await page.getTextContent();
-    if (sequence !== state.openSequence) return;
-    wordCount += countWords(textContent.items.map(item=>item.str).join(' '));
-    if (!state.pdfObserver || pageNum === 1) {
-      await renderPdfTextLayer(pageNum, textContent);
-      await renderPdfPage(pageNum);
-    }
-    if (sequence !== state.openSequence) return;
-    if (pageNum % 8 === 0) $('footer-status').textContent = `Подготовка PDF: ${pageNum}/${state.pdf.numPages}`;
+    wrapper.append(canvas,textLayer);
+    fragment.append(wrapper);
+    const entry = { number:pageNum, available, page:pageNum === number ? initial : null,
+      canvas, wrapper, textLayer, sequence, visible:!canObserve, rendered:false, textLayerRendered:false };
+    sizePdfPage(entry,estimate);
+    state.pdfPageStates.set(pageNum,entry);
   }
-  if (sequence !== state.openSequence) return;
-  state.currentWordCount = wordCount;
+  viewportRoot.append(fragment);
+  for (const entry of state.pdfPageStates.values()) {
+    state.pdfResize.observe(entry.wrapper);
+    state.pdfObserver?.observe(entry.wrapper);
+    if (!canObserve || entry.number === number) {
+      await Promise.all([renderPdfTextLayer(entry.number),renderPdfPage(entry.number)]);
+      if (sequence !== state.openSequence) return;
+    }
+  }
   state.currentToc = Array.from({length:state.pdf.numPages},(_,i)=>({label:`Страница ${i+1}`,page:i+1}));
   renderSidePanel();
 
@@ -1391,7 +1485,7 @@ async function openNonEpub(bytes, bookRecord, sequence) {
     if (!parsed.chapters.length) throw new Error('В FB2 не найден текст книги');
     if (parsed.title) bookRecord.title = parsed.title;
     if (parsed.author) bookRecord.author = parsed.author;
-    if (parsed.cover && parsed.cover.length <= 2_000_000 && /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(parsed.cover)) bookRecord.coverDataUrl = parsed.cover;
+    if (!bookRecord.coverDataUrl && parsed.cover && parsed.cover.length <= 2_000_000 && /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i.test(parsed.cover)) bookRecord.coverDataUrl = parsed.cover;
     for (const ch of parsed.chapters) {
       const section = makeChapter(ch.title, ch.html);
       if (ch.id) section.id = 'fb2-' + ch.id;
@@ -1441,7 +1535,7 @@ async function openNonEpub(bytes, bookRecord, sequence) {
 }
 async function openBook(id) {
   const record = findBook(id);
-  if (!record) return;
+  if (!record || state.mutating) return;
   if (state.ready) { tickReadingTime(); saveProgress(); }
   const sequence = ++state.openSequence;
   try {
@@ -1487,6 +1581,7 @@ async function openBook(id) {
     record.lastRead = Date.now();
     if (!record.status || record.status === 'unread') record.status = 'reading';
     state.ready = true;
+    if (record.format === 'pdf') void indexPdf(sequence).catch(error => console.warn('PDF indexing',error));
     state.lastTick = Date.now();
     renderLibrary();
     if (record.format !== 'epub' && record.format !== 'cbz') restoreHtmlHighlights();
@@ -1514,6 +1609,13 @@ async function openBook(id) {
 }
 function restoreReaderPosition(record) {
   const viewport = $('reader-viewport');
+  const savedPage = state.pdf && state.pdfPageStates.get(record.pdfAnchor?.page);
+  if (savedPage) {
+    const rect = savedPage.wrapper.getBoundingClientRect();
+    const delta = rect.top - viewport.getBoundingClientRect().top + rect.height * record.pdfAnchor.fraction;
+    viewport.scrollBy({top:delta, behavior:'instant'});
+    return;
+  }
   if (state.isPageMode) {
     const reader = $('reader');
     const max = Math.max(0, reader.scrollWidth - reader.clientWidth);
@@ -1540,6 +1642,7 @@ function saveProgress() {
   } else {
     const viewport = $('reader-viewport');
     const max = Math.max(1,viewport.scrollHeight - viewport.clientHeight);
+    if (state.pdf) state.current.pdfAnchor = pdfAnchor();
     state.current.position = viewport.scrollTop;
     state.current.progress = Math.max(0,Math.min(1,viewport.scrollTop/max));
   }
@@ -2279,15 +2382,17 @@ function resetSearch() {
   state.searchQuery = '';
   state.searchHits = [];
   state.searchIndex = -1;
-  const viewportRect = $('reader-viewport').getBoundingClientRect();
-  for (const pageState of state.pdfPageStates.values()) {
-    pageState.keepTextLayer = false;
-    const rect = pageState.wrapper.getBoundingClientRect();
-    const outsideBuffer = rect.bottom < viewportRect.top - 900 || rect.top > viewportRect.bottom + 900;
-    if (outsideBuffer && pageState.textLayerRendered) {
-      releasePdfTextLayer(pageState);
-    }
+  pinPdfSearchPage(null);
+  updateProgress();
+}
+function pinPdfSearchPage(entry) {
+  const old = state.pdfSearchPage;
+  if (old && old !== entry) {
+    old.keepTextLayer = false;
+    if (!old.visible && old.textLayerRendered) releasePdfTextLayer(old);
   }
+  state.pdfSearchPage = entry;
+  if (entry) entry.keepTextLayer = true;
 }
 async function searchBook() {
   const query = $('book-search').value.trim();
@@ -2303,54 +2408,48 @@ async function searchBook() {
       if (state.epub) {
         const book = state.epub;
         $('footer-status').textContent = 'Поиск по главам…';
-        console.info('Litora: EPUB search started', {
-          query,
-          sections: book.spine.spineItems.length
-        });
+        const cache = state.epubTextCache;
         for (const section of book.spine.spineItems) {
-          // A separate document avoids racing epub.js rendering and location indexing.
-          console.info('Litora: EPUB search loading section', {
-            href: section.href,
-            index: section.index
-          });
-          const doc = await book.load(section.href);
           if (sequence !== state.searchSequence) return;
-          console.info('Litora: EPUB search loaded section', {
-            href: section.href,
-            hasBody: Boolean(doc?.body),
-            textLength: (doc?.body || doc?.documentElement)?.textContent?.length || 0
-          });
-          for (const range of findTextRanges(doc.body || doc.documentElement, query)) {
-            hits.push(section.cfiFromRange(range));
+          const doc = cache.get(section.index) || await book.load(section.href);
+          if (sequence !== state.searchSequence) return;
+          const root = doc.body || doc.documentElement;
+          if (!cache.has(section.index) && cache.size < 16 && root.textContent.length <= 128000) {
+            cache.set(section.index,doc);
           }
+          for (const range of findTextRanges(root, query)) hits.push(section.cfiFromRange(range));
         }
-        console.info('Litora: EPUB search indexed', { query, hits: hits.length });
       } else if (state.pdf) {
-        const normalizedQuery = query.toLocaleLowerCase();
-        for (let pageNum = 1; pageNum <= state.pdf.numPages; pageNum += 1) {
+        $('footer-status').textContent = 'Поиск по страницам…';
+        const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+        for (let pageNum = 1; pageNum <= state.pdf.numPages; pageNum++) {
           if (sequence !== state.searchSequence) return;
-          const pageState = state.pdfPageStates.get(pageNum);
-          if (!pageState) continue;
-          const textContent = await pageState.page.getTextContent();
+          const entry = state.pdfPageStates.get(pageNum);
+          if (!entry) continue;
+          const text = await pdfText(entry);
           if (sequence !== state.searchSequence) return;
-          // PDF.js can change text runs inside one word. Match the concatenation
-          // of adjacent spans used by findTextRanges, preserving explicit spaces.
-          const pageText = textContent.items.map(item => item.str).join('');
-          if (!pageText.toLocaleLowerCase().includes(normalizedQuery)) continue;
-          await renderPdfTextLayer(pageNum, textContent);
-          if (sequence !== state.searchSequence) return;
-          pageState.keepTextLayer = true;
-          for (const range of findTextRanges(pageState.wrapper, query)) hits.push(range);
+          let ordinal = 0;
+          for (const match of text.matchAll(pattern)) hits.push({pageNum, ordinal:ordinal++});
+          if (pageNum % 32 === 0) await new Promise(resolve => requestAnimationFrame(resolve));
         }
       } else {
         for (const range of findTextRanges($('reader'), query)) hits.push(range);
       }
+      if (sequence !== state.searchSequence) return;
       state.searchHits = hits;
     }
     const hits = state.searchHits;
     if (!hits.length) { $('footer-status').textContent = 'Совпадений не найдено'; return; }
     state.searchIndex = (state.searchIndex + 1) % hits.length;
-    const hit = hits[state.searchIndex];
+    let hit = hits[state.searchIndex];
+    if (hit.pageNum) {
+      const entry = state.pdfPageStates.get(hit.pageNum);
+      pinPdfSearchPage(entry);
+      await renderPdfTextLayer(hit.pageNum);
+      if (sequence !== state.searchSequence || entry !== state.pdfSearchPage) return;
+      hit = [...findTextRanges(entry.wrapper,query)][hit.ordinal];
+      if (!hit) { $('footer-status').textContent = 'Не удалось выделить совпадение'; return; }
+    }
     if (typeof hit === 'string') {
       console.info('Litora: EPUB search navigating to result', {
         index: state.searchIndex,

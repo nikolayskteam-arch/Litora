@@ -110,7 +110,8 @@ button:disabled,input:disabled{opacity:.42;cursor:not-allowed}
    outer reader viewport scrolls instead; epub.js then cannot append chapters. */
 .reader-viewport.epub-viewport{overflow:hidden}
 .reader.epub-reader{display:block;width:100%;max-width:none;height:100%;min-height:100%;margin:0;padding:0;overflow:hidden}
-.reader.epub-reader .epub-container{width:100%;height:100%;min-height:0;overflow-y:auto;overflow-x:hidden}
+/* epub.js already compensates for the height of prepended chapters. */
+.reader.epub-reader .epub-container{overflow-anchor:none;width:100%;height:100%;min-height:0;overflow-y:auto;overflow-x:hidden}
 .reader.hidden{display:none}
 .reader .chapter{margin-bottom:3.5em}
 .reader .chapter-heading{font:600 1.25em/1.4 "Segoe UI",system-ui,sans-serif;color:var(--reader-text);margin:0 0 1.7em;letter-spacing:-.02em}
@@ -130,7 +131,7 @@ button:disabled,input:disabled{opacity:.42;cursor:not-allowed}
 .reader.page-mode{height:100%;max-width:none;width:100%;padding:38px 55px 70px;column-width:var(--reader-width);column-gap:100px;column-fill:auto;overflow-x:auto;overflow-y:hidden;white-space:normal}
 .reader.page-mode .chapter{break-before:column;break-inside:auto}
 .reader.page-mode .chapter:first-child{break-before:auto}
-.pdf-page{position:relative;margin:0 auto 24px;background:white;box-shadow:0 6px 22px #0002;max-width:100%}
+.pdf-page{overflow-anchor:none;position:relative;margin:0 auto 24px;background:white;box-shadow:0 6px 22px #0002;max-width:100%}
 .pdf-page canvas{display:block;width:100%;height:auto}
 .pdf-text-layer{position:absolute;inset:0;overflow:hidden;opacity:1;line-height:1;user-select:text}
 .pdf-text-layer span{position:absolute;color:transparent;white-space:pre;transform-origin:0 0;cursor:text}

@@ -82,7 +82,7 @@ export function createLibraryView({ books, currentId, open, favorite, remove, ad
   let trigger;
   const actions = byId('book-actions');
   function closeActions() {
-    actions.hidePopover();
+    if (actions.matches(':popover-open')) actions.hidePopover();
     trigger?.setAttribute('aria-expanded','false');
   }
   actions.addEventListener('toggle', () => {
@@ -101,7 +101,13 @@ export function createLibraryView({ books, currentId, open, favorite, remove, ad
     trigger.focus({preventScroll:true});
     remove(trigger.dataset.actions);
   };
-  scroller.addEventListener('scroll', closeActions, { passive:true });
+  document.addEventListener('pointerdown', event => {
+    if (!actions.contains(event.target) && !event.target.closest('[data-actions]')) closeActions();
+  }, true);
+  document.addEventListener('focusin', event => {
+    if (!actions.contains(event.target) && event.target !== trigger) closeActions();
+  });
+  scroller.addEventListener('wheel', closeActions, { passive:true });
   window.addEventListener('resize',closeActions);
   sort.replaceChildren(...[...byId('library-sort').options].map(option => option.cloneNode(true)));
 
@@ -212,7 +218,9 @@ export function createLibraryView({ books, currentId, open, favorite, remove, ad
     const button = event.target.closest('button');
     if (!button) return;
     if (button.dataset.actions) {
+      const wasOpen = trigger === button && actions.matches(':popover-open');
       closeActions();
+      if (wasOpen) return;
       trigger = button;
       actions.showPopover();
       const bounds = button.getBoundingClientRect();

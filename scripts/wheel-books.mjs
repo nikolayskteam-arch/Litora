@@ -16,11 +16,14 @@ async function epub() {
   return packed(zip);
 }
 
-function pdf() {
-  const items = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Count 5 /Kids [3 0 R 5 0 R 7 0 R 9 0 R 11 0 R] >>'];
-  for (const index of [1, 2, 3, 4, 5]) {
+export function pdf(count = 5) {
+  const pages = Array.from({length:count}, (_,i)=>i+1);
+  const items = ['<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count ' + count + ' /Kids [' + pages.map(i => (2*i+1) + ' 0 R').join(' ') + '] >>'];
+  const font = count * 2 + 3;
+  for (const index of pages) {
     const draw = `BT /F1 14 Tf 50 700 Td (Page ${index} ${index === 1 || index === 5 ? 'shared quote' : 'other'}) Tj ET`;
-    items.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 13 0 R >> >> /Contents ${index * 2 + 2} 0 R >>`,
+    items.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 ${index % 7 === 0 ? 900 : 800}] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${index * 2 + 2} 0 R >>`,
       `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`);
   }
   items.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
@@ -30,7 +33,7 @@ function pdf() {
     offsets.push(file.length);
     file += `${i + 1} 0 obj\n${item}\nendobj\n`;
   }
-  return Buffer.from(file + `xref\n0 14\n0000000000 65535 f \n${offsets.slice(1).map(n => String(n).padStart(10,'0') + ' 00000 n \n').join('')}trailer\n<< /Size 14 /Root 1 0 R >>\nstartxref\n${file.length}\n%%EOF`);
+  return Buffer.from(file + `xref\n0 ${font+1}\n0000000000 65535 f \n${offsets.slice(1).map(n => String(n).padStart(10,'0') + ' 00000 n \n').join('')}trailer\n<< /Size ${font+1} /Root 1 0 R >>\nstartxref\n${file.length}\n%%EOF`);
 }
 
 export async function fixtures() {

@@ -58,3 +58,10 @@ test('per-book reader control preferences remain partial and preserve false valu
     fontSize:24, scrollSpeed:1.5, smoothScrolling:false, autoScrollSpeed:120
   }), { fontSize:24, scrollSpeed:1.5, smoothScrolling:false, autoScrollSpeed:120 });
 });
+
+test('PDF anchor persists and ignores invalid or non-PDF values', () => {
+  const base = {id:'sample-doc',format:'pdf',file:'sample.pdf'};
+  assert.deepEqual(cleanBook({...base,pdfAnchor:{page:350,fraction:.3}}).pdfAnchor,{page:350,fraction:.3});
+  assert.equal(cleanBook({...base,pdfAnchor:{page:-3,fraction:.3}}).pdfAnchor,undefined);
+  assert.equal(cleanBook({...base,format:'txt',pdfAnchor:{page:1,fraction:.3}}).pdfAnchor,undefined);
+});

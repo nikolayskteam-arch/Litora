@@ -3,6 +3,7 @@
 - Adjust wheel distance for all books or just the current book. Keep fractional steps, support reduced motion and give user input priority over EPUB alignment.
 - Remove books from the catalog or book details. Undo the last removal across restarts until the next removal or backup import. Backups exclude removed books.
 - Reuse catalog cards and visible sidebar rows. Coalesce pending edits, cache covers separately and preserve portable ZIP compatibility.
+- Open the saved PDF page first, index text in the background and keep only the current search result pinned. Reuse text indexes for highlights.
 - Measure real scroll distance, automatic motion and catalog work on Windows in Electron and Chrome.
 
 ## 1.11.0 — My Library

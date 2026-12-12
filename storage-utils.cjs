@@ -91,6 +91,8 @@ function cleanBook(book) {
     progress: finiteNumber(book.progress, 0, 0, 1),
     cfi: typeof book.cfi === 'string' ? book.cfi.slice(0, 4000) : '',
     position: finiteNumber(book.position, 0, 0, Number.MAX_SAFE_INTEGER),
+    ...(format === 'pdf' && Number.isSafeInteger(book.pdfAnchor?.page) && book.pdfAnchor.page > 0
+      ? { pdfAnchor:{ page:book.pdfAnchor.page, fraction:finiteNumber(book.pdfAnchor.fraction,0,-1,1) } } : {}),
     status: ['unread','reading','finished'].includes(book.status) ? book.status : 'unread',
     favorite: book.favorite === true,
     collection: String(book.collection || '').slice(0, 80),

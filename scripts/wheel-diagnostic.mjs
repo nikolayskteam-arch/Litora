@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { _electron, chromium } from 'playwright-core';
 import store from '../library-store.cjs';
 import { catalogCost, saveCost } from './wheel-costs.mjs';
-import { fixtures } from './wheel-books.mjs';
+import { fixtures, pdf } from './wheel-books.mjs';
 
 const engine = process.argv[2];
 assert.ok(['chrome', 'electron'].includes(engine));
@@ -15,6 +15,32 @@ const data = await fixtures();
 const dir = await mkdtemp(join(tmpdir(), 'litora-wheel-'));
 let app;
 const failures = [];
+
+async function largePdf(browser) {
+  const page = await browser.newPage({ viewport:{width:1280,height:800} });
+  await page.addInitScript(bytes => {
+    const book = { id:'large-pdf', name:'large.pdf', title:'large', format:'pdf', bookmarks:[],
+      pdfAnchor:{page:350, fraction:.25} };
+    window.litora = {
+      getInitialData:async () => ({books:[book],generation:0,settings:{}}),
+      readBook:async () => ({ bytes:Uint8Array.from(bytes) }),
+      saveState:async payload => { window.saved = payload.books[0]; return true; },
+      rendererReady:async () => {}, onMenuAction:() => {}
+    };
+  },[...pdf(500)]);
+  await page.goto(new URL('../dist/index.html',import.meta.url).href);
+  await page.waitForSelector('#auto-scroll-toggle:enabled');
+  await page.waitForFunction(() => window.saved?.pdfAnchor?.page === 350);
+  await page.fill('#book-search','Page');
+  await page.click('#search-next');
+  await page.waitForFunction(() => document.querySelector('#footer-status').textContent === 'Совпадение 1 из 500');
+  const mounted = await page.locator('.pdf-text-layer:not(:empty)').count();
+  assert.ok(mounted > 0 && mounted < 15, 'excessive PDF text layers: ' + mounted);
+  await page.click('#search-next');
+  await page.waitForFunction(() => getSelection().anchorNode?.parentElement.closest('.pdf-page')?.dataset.page === '2');
+  console.log('PASS PDF resumed on page 350, 500 matches, mounted text layers', mounted);
+  await page.close();
+}
 
 async function launch() {
   if (engine === 'electron') {
@@ -83,7 +109,8 @@ async function measure(page, format, speed, { edge = false, dy = 120, count = 1,
     const top = () => (frame?.getBoundingClientRect().top || 0) + anchor.getBoundingClientRect().top;
     const start = top(), pos = box.scrollTop, outerPos = outer.scrollTop;
     const events = [];
-    const record = e => events.push(e);
+    let atInput;
+    const record = e => { atInput ??= start - top(); events.push(e); };
     doc.addEventListener('wheel', record, { capture:true, passive:true });
     const trace = [], t0 = performance.now();
     const toc = () => document.querySelector('.toc-item.active')?.dataset.tocIndex;
@@ -106,7 +133,7 @@ async function measure(page, format, speed, { edge = false, dy = 120, count = 1,
         n:events.length, raw:events.reduce((sum, e) => sum + e.deltaY, 0), mode:events[0]?.deltaMode,
         trusted:events.every(e => e.isTrusted), prevented:events.filter(e => e.defaultPrevented).length,
         shift:anchor.isConnected ? start - top() : null, scroll:box.scrollTop - pos,
-        outer:outer.scrollTop - outerPos, changes, before, after:toc(), trace
+        outer:outer.scrollTop - outerPos, changes, before, after:toc(), trace, atInput
       };
     };
     return { x, y, iframe:!!frame, room:box.scrollHeight - box.clientHeight - pos };
@@ -233,6 +260,7 @@ async function run(page) {
   if (engine === 'electron') {
     await page.click('#open-library');
     await page.click('[data-actions="' + epubId + '"]');
+    console.log('MENU',await page.evaluate(() => [document.activeElement?.id,document.querySelector('#book-actions').matches(':popover-open')]));
     await page.click('#catalog-delete');
     await page.keyboard.press('Escape');
     await page.waitForSelector('#delete-modal',{state:'hidden'});
@@ -255,6 +283,7 @@ try {
     await run(page);
     if (engine === 'chrome') {
       await catalogCost(app);
+      await largePdf(app);
       for (const [count, covers] of [[100,0],[1000,0],[1000,100]]) await saveCost(count, covers);
     }
     assert.deepEqual(failures, [], 'Reader distance mismatches: ' + JSON.stringify(failures));
