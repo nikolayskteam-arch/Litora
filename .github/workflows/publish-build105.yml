@@ -1,0 +1,50 @@
+name: Publish Litora 1.12.1 from verified Windows build 105
+on:
+  push:
+    branches: ['release/publish-1.12.1-build105']
+    paths: ['.github/workflows/publish-build105.yml']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: 72d4cf3e80fd57387aa6fa96fd83ddc8c3e7e83c
+      EXE: Litora-1.12.1-x64-Portable.exe
+    steps:
+      - name: Verify the original build and executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          gh api "repos/$GH_REPO/actions/runs/48942601558" | jq -e --arg sha "$TARGET" '.head_sha == $sha and .conclusion == "success" and .run_number == 105'
+          gh run download 48942601558 --name Litora-1.12.1-Portable-Windows-x64 --dir "$RUNNER_TEMP/litora"
+          cd "$RUNNER_TEMP/litora"
+          echo "0c5bc5513146574fe4a0d9f0042225fc5f642b94e329e84cedcf69deca04710a  $EXE" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - name: Publish stable release and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/litora"
+          cat > notes.md <<'END'
+          **Windows x64 · Portable** — скачайте `Litora-1.12.1-x64-Portable.exe` и запустите его. Установка не требуется.
+
+          Перед обновлением сохраните ZIP-копию библиотеки. Если переносите программу, скопируйте папку `LitoraData` целиком, включая `covers`.
+
+          ### Что изменилось с 1.10.1
+
+          - В «Моей библиотеке» появились сетка, список, поиск и фильтры. Большие каталоги открываются быстрее.
+          - Плавную прокрутку можно настроить для всех книг или отдельно для одной. Исправлена прокрутка сразу после перехода к главе EPUB.
+          - Последнее удаление книги можно отменить даже после перезапуска, пока не удалена следующая книга или не импортирован архив.
+          - Исправлено отображение меню «⋯» и меток форматов поверх обложек. Улучшены поиск в PDF и восстановление данных из архивов.
+
+          [Проверки Windows и сборка №105](https://github.com/nikolayskteam-arch/Litora/actions/runs/48942601558) · Контрольная сумма EXE указана в `SHA256SUMS.txt`.
+          END
+          gh release create v1.12.1 "$EXE" SHA256SUMS.txt --target "$TARGET" --title 'Litora 1.12.1' --notes-file notes.md --latest
