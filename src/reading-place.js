@@ -1,6 +1,6 @@
 // Follow the first lines of the viewport, not a document-wide percentage.
 // A single EPUB spine document can contain several distinct TOC destinations.
-export function lastBefore(items, passed) {
+function lastBefore(items, passed) {
   let lo=0, hi=items.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
@@ -162,7 +162,10 @@ export function followReading({ state, target, reader, paused, select, findAncho
     const index = chapterAtLine(state,surface().getBoundingClientRect(),visibleViews(state.rendition),markers,sections,findAnchor);
     if (index >= 0) select(index);
     // Keep scroll work small, even for long books and automatic scrolling.
-    if (!captureTimer) captureTimer = setTimeout(() => { captureTimer=0; capture(); }, 65);
+    if (!captureTimer) {
+      capture();
+      captureTimer = setTimeout(() => { captureTimer=0; capture(); }, 65);
+    }
   }
   function schedule() {
     if (!frame && !controller.signal.aborted) frame = requestAnimationFrame(update);
@@ -175,11 +178,11 @@ export function followReading({ state, target, reader, paused, select, findAncho
     schedule();
   }
   function cancel() {
-    pending = place = null;
+    pending = null;
     schedule();
   }
-  target.addEventListener('scroll',schedule,options);
-  if (!state.rendition) {
+  if (state.rendition) target.addEventListener('scroll',schedule,options);
+  else {
     reader.addEventListener('scroll',schedule,options);
     reader.parentElement.addEventListener('scroll',schedule,options);
   }

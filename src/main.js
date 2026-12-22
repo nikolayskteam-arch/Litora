@@ -139,7 +139,7 @@ function updateHeader() {
   const book = state.current;
   $('book-title').textContent = book ? (book.title || book.name) : 'Добро пожаловать в Litora';
   $('book-author').textContent = book ? (book.author || formatLabel(book.format)) : 'ТВОЯ ЛИЧНАЯ БИБЛИОТЕКА';
-  $('footer-format').textContent = book ? formatLabel(book.format) : 'LITORA 1.12.1';
+  $('footer-format').textContent = book ? formatLabel(book.format) : 'LITORA ' + $('about-version').textContent;
   $('book-search').disabled = !state.ready || !book || book.format === 'cbz';
   $('search-next').disabled = $('book-search').disabled;
   $('font-down').disabled = $('font-up').disabled = !book || ['pdf','cbz'].includes(book.format);
@@ -200,7 +200,7 @@ function selectChapter(index, force = false) {
   if (!item || (!force && index === state.currentTocIndex)) return;
   state.currentTocIndex = index;
   const chapter = $('current-chapter');
-  chapter.hidden = state.currentToc.length < 2;
+  chapter.hidden = state.currentToc.length < 2 && !item.element && !item.href;
   chapter.textContent = chapter.title = item.label.trim();
   if (state.activePanel !== 'toc') return;
   const panel = $('side-panel');
@@ -281,7 +281,7 @@ function resetReader() {
   state.tracker?.destroy();
   state.tracker = null;
   $('current-chapter').hidden = true;
-  $('current-chapter').textContent = '';
+  $('current-chapter').textContent = $('current-chapter').title = '';
   state.mobiController?.abort();
   state.mobiController = null;
   stopAutoScroll();
@@ -1574,7 +1574,11 @@ async function openNonEpub(bytes, bookRecord, sequence) {
     const text = await readText(bytes);
     if (sequence !== state.openSequence) return;
     makeChapter(bookRecord.title || bookRecord.name,escapeTextToHtml(text));
-    state.currentToc = [{label:'Весь текст',index:0}];
+    state.currentToc = [...$('reader').querySelectorAll('.chapter-content p')]
+      .filter(p => !p.querySelector('br') && p.textContent.length <= 110 &&
+        /^(?:(?:глава|часть|книга)\s+(?:\d+|[ivxlcdm]+)(?:$|[. :—–-])|(?:пролог|эпилог)$)/iu.test(p.textContent.trim()))
+      .map(element => ({label:element.textContent.trim(),element}));
+    if (state.currentToc.length < 2) state.currentToc = [{label:'Весь текст',index:0}];
     state.currentWordCount = countWords(text);
   } else if (format === 'md' || format === 'markdown') {
     const text = await readText(bytes);
@@ -3396,7 +3400,7 @@ async function init() {
     setUndo(data.undo);
     state.settings = { ...DEFAULTS, ...(data.settings || {}) };
     await window.litora.rendererReady();
-    $('about-version').textContent = data.version || '1.12.1';
+    if (data.version) $('about-version').textContent = data.version;
     applySettings();
     updateHeader();
     $('open-library').disabled = false;

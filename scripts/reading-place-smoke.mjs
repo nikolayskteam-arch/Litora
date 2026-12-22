@@ -58,6 +58,8 @@ async function makeBooks() {
   zip.file('c.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Главы</title></head><body>'+body+'</body></html>');
   return {
     mobi:[...mobiFixture(body.replace('<h2 id="two">','<mbp:pagebreak/><h2 id="two">'),{compressed:true})],
+    fb2:[...Buffer.from('<FictionBook><description><title-info><book-title>Книга FB2</book-title></title-info></description><body><section><title>Первая</title>'+paragraphs+'</section><section><title>Вторая</title><p id="marker">Маяк позиции</p>'+paragraphs+'</section></body></FictionBook>')],
+    txt:[...Buffer.from('Глава 1\n\n'+('Пробный текст.\n\n').repeat(70)+'Глава 2\n\n'+('Пробный текст.\n\n').repeat(70))],
     epub:[...await zip.generateAsync({type:'uint8array'})],
     locked:[...mobiFixture('test',{locked:true})],
     damaged:[1,2,3]
@@ -73,7 +75,7 @@ export async function checkReadingPlace(browser) {
     await page.addInitScript(data => {
       if (window !== window.top) return;
       const books = Object.keys(data).map(key=>({id:'place-'+key, name:key, title:key,
-        format:key==='epub'?'epub':'mobi', bookmarks:[]}));
+        format:['locked','damaged'].includes(key)?'mobi':key, bookmarks:[]}));
       window.litora = {
         getInitialData:async()=>({books,settings:{textWidth:1050},generation:0}),
         readBook:async id=>({bytes:Uint8Array.from(data[id.slice(6)])}),
@@ -87,15 +89,15 @@ export async function checkReadingPlace(browser) {
     const offset = (action='measure') => page.evaluate(action => {
       const box = document.querySelector('.epub-container') || document.querySelector('#reader-viewport');
       const frame = [...document.querySelectorAll('#reader iframe')].find(f=>f.contentDocument?.getElementById('marker'));
-      const marker = (frame?.contentDocument || document).getElementById('marker');
+      const marker = frame?.contentDocument.getElementById('marker') || document.querySelector('#marker,#fb2-marker');
       if (!marker) return null;
       const top = marker.getBoundingClientRect().top + (frame?.getBoundingClientRect().top || 0) - box.getBoundingClientRect().top;
       if (action==='position') box.scrollBy({top:top-28,behavior:'instant'});
       if (action==='back') box.scrollBy({top:-500,behavior:'instant'});
       return top;
     },action);
-    for (const format of ['mobi','epub']) {
-      if (format==='epub') await page.click('[data-book-id="place-epub"]');
+    for (const format of ['mobi','fb2','epub']) {
+      if (format!=='mobi') await page.click('[data-book-id="place-'+format+'"]');
       await page.waitForFunction(title=>document.querySelector('#book-title').textContent===title,'Книга '+format.toUpperCase());
       await chapter('Первая');
       await offset('position');
@@ -117,6 +119,13 @@ export async function checkReadingPlace(browser) {
       await chapter('Вторая');
       console.log('PASS chapter tracking and resize',format);
     }
+    await page.click('[data-book-id="place-txt"]');
+    await chapter('Глава 1');
+    await page.click('[data-toc-index="1"]');
+    await chapter('Глава 2');
+    await page.waitForTimeout(700);
+    await chapter('Глава 2');
+    console.log('PASS numbered TXT chapters');
     for (const [key,message] of [['locked','DRM'],['damaged','Не удалось прочитать MOBI']]) {
       await page.click('[data-book-id="place-'+key+'"]');
       await page.waitForFunction(text=>document.querySelector('#reader small')?.textContent.includes(text),message);
