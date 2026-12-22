@@ -8,11 +8,30 @@ function element(tag, css, text) {
   return el;
 }
 
-function card(book, currentId) {
+function updateStar(button, book, name) {
+  const pressed = String(Boolean(book.favorite));
+  if (button.getAttribute('aria-pressed') === pressed) return;
+  button.textContent = book.favorite ? '★' : '☆';
+  button.title = (book.favorite ? 'Убрать из избранного' : 'В избранное') + ' · ' + name;
+  button.setAttribute('aria-label',button.title);
+  button.setAttribute('aria-pressed',pressed);
+}
+
+// Books are edited in place. Compare only the values displayed on a card,
+// so a time or last-read update doesn't invalidate its decoded cover.
+const displayed = new WeakMap();
+function card(book, currentId, previous) {
   const name = book.title || book.name || 'Без названия';
   const author = book.author || 'Автор не указан';
   const percent = catalogPercent(book.progress);
+  const fields = [name,author,percent,book.coverDataUrl,book.format,book.status,book.id === currentId];
+  const old = displayed.get(previous);
+  if (old && fields.every((value,i) => value === old[i])) {
+    updateStar(previous.querySelector('.catalog-star'),book,name);
+    return previous;
+  }
   const item = element('li','catalog-card');
+  displayed.set(item,fields);
   item.dataset.id = book.id;
   const open = element('button','catalog-open');
   open.dataset.open = book.id;
@@ -45,11 +64,9 @@ function card(book, currentId) {
   const progress = element('span','catalog-progress');
   progress.append(meter,element('span','',percent + '%'));
   open.append(cover,info,format,element('span','catalog-state',statuses[book.status] || statuses.unread),progress);
-  const star = element('button','catalog-star',book.favorite ? '★' : '☆');
+  const star = element('button','catalog-star');
   star.dataset.star = book.id;
-  star.title = (book.favorite ? 'Убрать из избранного' : 'В избранное') + ' · ' + name;
-  star.setAttribute('aria-label',star.title);
-  star.setAttribute('aria-pressed',String(Boolean(book.favorite)));
+  updateStar(star,book,name);
   const actions = element('button','catalog-options','⋯');
   actions.dataset.actions = book.id;
   actions.title = 'Действия с книгой «' + name + '»';
@@ -113,7 +130,15 @@ export function createLibraryView({ books, currentId, open, favorite, remove, ad
 
   function remember(except = null) {
     const top = scroller.getBoundingClientRect().top;
-    const first = [...list.children].find(node => node.dataset.id !== except && node.getBoundingClientRect().bottom > top);
+    // Cards in a grid row share the same bottom edge.
+    const rows = list.children;
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (rows[mid].getBoundingClientRect().bottom <= top) lo = mid + 1;
+      else hi = mid;
+    }
+    const first = rows[lo]?.dataset.id === except ? rows[lo+1] : rows[lo];
     anchor = first && { id:first.dataset.id, offset:first.getBoundingClientRect().top - top };
   }
   function restore() {
@@ -153,7 +178,15 @@ export function createLibraryView({ books, currentId, open, favorite, remove, ad
     byId('catalog-return').textContent = active ? 'К чтению' : 'К началу';
     byId('catalog-count').textContent = 'Найдено ' + matches.length + ' из ' + total;
     byId('catalog-reset').hidden = !(query.value || filters.status || filters.favorite || filters.collection !== null || format.value);
-    list.replaceChildren(...matches.slice(0,limit).map(book => card(book,active)));
+    const existing = new Map([...list.children].map(node => [node.dataset.id,node]));
+    const items = matches.slice(0,limit).map(book => card(book,active,existing.get(book.id)));
+    const keepNodes = new Set(items);
+    for (const node of existing.values()) if (!keepNodes.has(node)) node.remove();
+    let cursor = list.firstElementChild;
+    for (const node of items) {
+      if (cursor === node) cursor = cursor.nextElementSibling;
+      else list.insertBefore(node,cursor);
+    }
     more.hidden = limit >= matches.length;
     byId('catalog-empty').hidden = Boolean(matches.length);
     byId('empty-title').textContent = total ? 'Ничего не найдено' : 'Библиотека пока пуста';
@@ -237,14 +270,14 @@ export function createLibraryView({ books, currentId, open, favorite, remove, ad
     remember();
     button.disabled = true;
     await favorite(button.dataset.star);
+    button.disabled = false;
     if (byId('library-view').hidden) return;
     const book = books().find(b => b.id === button.dataset.star);
     if (!book || !button.isConnected) return;
-    const updated = card(book,currentId()).querySelector('[data-star]');
     if (filters.favorite && !book.favorite) refresh();
     else {
       byId('favorite-count').textContent = books().filter(b => b.favorite).length;
-      button.replaceWith(updated);
+      updateStar(button,book,book.title || book.name || 'Без названия');
     }
     const next = list.children[Math.min(index,list.children.length - 1)];
     (next?.querySelector('[data-star]') || byId('empty-reset')).focus({preventScroll:true});

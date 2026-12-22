@@ -159,28 +159,40 @@ function createStore(root, options = {}) {
     return { version:1, books:expanded, settings };
   }
 
-  async function read() {
-    try { return parseState(JSON.parse(await fs.readFile(file, 'utf8')), true); }
+  // Only save() reuses a snapshot. It replaces edited records instead of
+  // mutating them. Always compare the actual file, including on portable drives
+  // where timestamps alone may miss a replacement or a damaged manifest.
+  let lastSave;
+  async function readManifest(forSave = false) {
+    try {
+      const raw = await fs.readFile(file, 'utf8');
+      if (forSave && lastSave?.raw === raw) return lastSave;
+      return { raw, state:parseState(JSON.parse(raw), true) };
+    }
     catch (primary) {
       if (primary.code && primary.code !== 'ENOENT') throw primary;
       try {
         const raw = await fs.readFile(backup, 'utf8');
         const restored = parseState(JSON.parse(raw), true);
         await atomicWrite(file, temp => fs.writeFile(temp, raw));
-        return restored;
+        return { raw, state:restored };
       } catch (err) {
-        if (primary.code === 'ENOENT' && err.code === 'ENOENT') return empty();
+        if (primary.code === 'ENOENT' && err.code === 'ENOENT') return { raw:null, state:empty() };
         throw new Error('Не удалось прочитать библиотеку. Проверьте файлы ' + file + ' и library.json.bak', { cause: err });
       }
     }
   }
 
-  async function write(state) {
+  async function read() {
+    return (await readManifest()).state;
+  }
+
+  async function write(state, base) {
     const packed = { ...state, books:[] };
     for (const book of state.books) packed.books.push(book.coverDataUrl ? await packCover(book) : book);
     if (state.undo) packed.undo = { ...state.undo, book:await packCover(state.undo.book) };
     const next = JSON.stringify(packed, null, 2);
-    const previous = await fs.readFile(file, 'utf8').catch(err => {
+    const previous = base ? base.raw : await fs.readFile(file, 'utf8').catch(err => {
       if (err.code !== 'ENOENT') throw err;
       return null;
     });
@@ -190,7 +202,7 @@ function createStore(root, options = {}) {
       // A replaced book remains available to the previous-state backup until rotation.
       let older;
       try { older = JSON.parse(await fs.readFile(backup, 'utf8')); } catch {}
-      const referenced = [...records(packed), ...records(JSON.parse(previous))];
+      const referenced = [...records(packed), ...records(base?.state ?? JSON.parse(previous))];
       const used = new Set(referenced.map(b => b.file.toLowerCase()));
       const covers = new Set(referenced.map(b => b.coverKey));
       retiredCovers = records(older).map(b => b?.coverKey)
@@ -201,6 +213,8 @@ function createStore(root, options = {}) {
       await atomicWrite(backup, temp => fs.writeFile(temp, previous));
     }
     await atomicWrite(file, temp => fs.writeFile(temp, next));
+    // Keep at most one normal-sized manifest, never a large inline cover archive.
+    lastSave = base && next.length <= 4_000_000 ? { raw:next, state:packed } : null;
     for (const key of retiredCovers) await fs.rm(coverFile(key), { force:true }).catch(() => {});
     for (const name of expired) {
       await fs.rm(path.join(booksDir, name), { force: true }).catch(err => console.warn('Очистка старого файла', err));
@@ -209,6 +223,11 @@ function createStore(root, options = {}) {
 
   async function addFiles(sources) {
     const state = await read(), added = [], created = [];
+    const byContent = new Map();
+    for (const book of state.books) {
+      const key = book.format + ':' + book.sha256;
+      if (book.sha256 && !byContent.has(key)) byContent.set(key, book);
+    }
     let newCount = 0;
     try {
       for (const source of sources) {
@@ -224,7 +243,8 @@ function createStore(root, options = {}) {
         created.push(dest);
         await pipeline(createReadStream(source), checkedBytes(MAX_BOOK, hash), createWriteStream(dest, { flags: 'wx' }));
         const sha256 = hash.digest('hex');
-        let book = state.books.find(b => b.sha256 === sha256 && b.format === format);
+        const key = format + ':' + sha256;
+        let book = byContent.get(key);
         if (!book && state.undo?.book.sha256 === sha256 && state.undo.book.format === format) {
           book = state.undo.book;
           state.books.splice(state.undo.index, 0, book);
@@ -241,6 +261,7 @@ function createStore(root, options = {}) {
           state.books.unshift(book);
           newCount++;
         }
+        byContent.set(key, book);
         added.push(await expandCover(book));
       }
       if (added.length) await write(state);
@@ -444,7 +465,8 @@ function createStore(root, options = {}) {
     },
     async save(payload) {
       if (payload?.generation !== generation) return false;
-      const state = await read();
+      const base = await readManifest(true);
+      const state = { ...base.state };
       const edits = new Map((payload.books || []).map(b => [b.id, b]));
       state.books = state.books.map(b => {
         const edit = edits.get(b.id);
@@ -472,7 +494,7 @@ function createStore(root, options = {}) {
         return cleaned;
       });
       state.settings = cleanSettings({ ...state.settings, ...payload.settings });
-      await write(state);
+      await write(state, base);
       return true;
     },
     addFiles, exportZip, inspectImportZip, importZip,

@@ -519,3 +519,41 @@ test('MOBI survives import, a ZIP round trip and reading-state restoration', asy
   assert.equal(restored.books[0].bookmarks[0].note,'Тест');
   assert.deepEqual((await store.readBook(book.id)).bytes,bytes);
 });
+
+test('a cached position save respects a replaced manifest and preserves its exact recovery copy', async t => {
+  const { store, root, add } = await library(t);
+  const a = await add('А.txt'), b = await add('Б.txt');
+  const save = progress => store.save({generation:0,books:[{...a,progress}]});
+  await save(.1);
+  await save(.2);
+  const file = path.join(root,'library.json');
+  const current = JSON.parse(await fs.readFile(file,'utf8'));
+  current.books.find(book => book.id === b.id).collection = 'Другая коллекция';
+  const changed = JSON.stringify(current);
+  await fs.writeFile(file,changed);
+  await save(.3);
+  assert.equal(await fs.readFile(file + '.bak','utf8'),changed);
+  const { books } = await store.snapshot();
+  assert.equal(books.find(book => book.id === b.id).collection,'Другая коллекция');
+  assert.equal(books.find(book => book.id === a.id).progress,.3);
+  await fs.writeFile(file,'broken');
+  await store.save({generation:0,books:[],settings:{theme:'light'}});
+  assert.equal((await store.snapshot()).books.find(book => book.id === a.id).progress,.2);
+});
+
+test('batch deduplication reuses restored books and keeps different formats separate', async t => {
+  const { store, dir, add } = await library(t);
+  const a = await add('one.txt','same bytes');
+  const { generation } = await store.snapshot();
+  await store.remove(a.id,generation,true);
+  const paths = ['two.txt','three.txt','four.md','five.md'].map(name => path.join(dir,name));
+  await Promise.all(paths.map(file => fs.writeFile(file,'same bytes')));
+  const { added, newCount, undo } = await store.addFiles(paths);
+  assert.equal(newCount,2);
+  assert.equal(undo,null);
+  assert.equal(added[0].id,a.id);
+  assert.equal(added[1].id,a.id);
+  assert.notEqual(added[2].id,a.id);
+  assert.equal(added[2].id,added[3].id);
+  assert.equal((await store.snapshot()).books.length,2);
+});

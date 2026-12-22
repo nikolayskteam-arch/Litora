@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 
 // Small original UTF-8 MOBI with a real PDB directory and PalmDOC records.
-export function mobiFixture(html, {locked=false, compressed=false}={}) {
+export function mobiFixture(html, {locked=false, compressed=false, image=false}={}) {
   const title = Buffer.from('Книга MOBI');
   const source = Buffer.from('<html><body>' + html + '</body></html>');
-  const header = Buffer.alloc(248 + title.length);
+  const titleOffset = image ? 272 : 248;
+  const header = Buffer.alloc(titleOffset + title.length);
   const records = [header];
   header.writeUInt16BE(compressed ? 2 : 1);
   header.writeUInt32BE(source.length,4);
@@ -16,10 +17,19 @@ export function mobiFixture(html, {locked=false, compressed=false}={}) {
   header.writeUInt32BE(2,24);
   header.writeUInt32BE(65001,28);
   header.writeUInt32BE(6,36);
-  header.writeUInt32BE(248,84);
+  header.writeUInt32BE(titleOffset,84);
   header.writeUInt32BE(title.length,88);
   header.writeUInt32BE(0xffffffff,244);
-  title.copy(header,248);
+  if (image) {
+    // EXTH 201 = 0 points to the very first image resource.
+    header.writeUInt32BE(64,128);
+    header.write('EXTH',248);
+    header.writeUInt32BE(24,252);
+    header.writeUInt32BE(1,256);
+    header.writeUInt32BE(201,260);
+    header.writeUInt32BE(12,264);
+  }
+  title.copy(header,titleOffset);
   for (let i=0; i<source.length; i+=4096) {
     const chunk = source.subarray(i,i+4096);
     if (!compressed) records.push(chunk);
@@ -34,6 +44,7 @@ export function mobiFixture(html, {locked=false, compressed=false}={}) {
   }
   header.writeUInt16BE(records.length-1,8);
   header.writeUInt32BE(records.length,108);
+  if (image) records.push(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64'));
   const pdb = Buffer.alloc(80 + 8*records.length);
   pdb.write('Litora',0);
   pdb.write('BOOKMOBI',60);
@@ -58,6 +69,8 @@ async function makeBooks() {
   zip.file('c.xhtml','<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Главы</title></head><body>'+body+'</body></html>');
   return {
     mobi:[...mobiFixture(body.replace('<h2 id="two">','<mbp:pagebreak/><h2 id="two">'),{compressed:true})],
+    illustrated:[...mobiFixture('<h2>Рисунки</h2><p>Текст</p><img recindex="1"><img recindex="1">',{image:true})],
+    html:[...Buffer.from('<h1>Начало</h1>'+('<p>Рыба <em>текст</em> '+'поиск '.repeat(10)+'</p>').repeat(500)+'<h2 id="end">Финал</h2><p>Конец.</p>')],
     fb2:[...Buffer.from('<FictionBook><description><title-info><book-title>Книга FB2</book-title></title-info></description><body><section><title>Первая</title>'+paragraphs+'</section><section><title>Вторая</title><p id="marker">Маяк позиции</p>'+paragraphs+'</section></body></FictionBook>')],
     txt:[...Buffer.from('Глава 1\n\n'+('Пробный текст.\n\n').repeat(70)+'Глава 2\n\n'+('Пробный текст.\n\n').repeat(70))],
     epub:[...await zip.generateAsync({type:'uint8array'})],
@@ -75,7 +88,7 @@ export async function checkReadingPlace(browser) {
     await page.addInitScript(data => {
       if (window !== window.top) return;
       const books = Object.keys(data).map(key=>({id:'place-'+key, name:key, title:key,
-        format:['locked','damaged'].includes(key)?'mobi':key, bookmarks:[]}));
+        format:['locked','damaged','illustrated'].includes(key)?'mobi':key, bookmarks:[]}));
       window.litora = {
         getInitialData:async()=>({books,settings:{textWidth:1050},generation:0}),
         readBook:async id=>({bytes:Uint8Array.from(data[id.slice(6)])}),
@@ -139,6 +152,41 @@ export async function checkReadingPlace(browser) {
     await page.waitForTimeout(700);
     await chapter('Глава 2');
     console.log('PASS numbered TXT chapters');
+    await page.click('[data-book-id="place-illustrated"]');
+    await chapter('Рисунки');
+    await page.waitForFunction(() => {
+      const images = [...document.querySelectorAll('#reader img')];
+      const cover = document.querySelector('[data-book-id="place-illustrated"] img');
+      return images.length === 2 && images.every(img => img.naturalWidth === 1) &&
+        images[0].src === images[1].src && cover?.naturalWidth === 1;
+    });
+    assert.equal(page.workers().length,0,'MOBI worker should be released after parsing');
+    console.log('PASS MOBI cover at offset zero and repeated illustration after worker shutdown');
+    await page.click('[data-book-id="place-html"]');
+    await chapter('Начало');
+    await page.click('[data-toc-index="1"]');
+    await page.waitForFunction(() => {
+      const reader = document.querySelector('#reader-viewport');
+      const end = document.querySelector('#reader h2#end').getBoundingClientRect();
+      return end.bottom <= reader.getBoundingClientRect().bottom &&
+        reader.scrollTop >= reader.scrollHeight - reader.clientHeight - 1;
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await chapter('Финал');
+    await page.fill('#book-search','поиск');
+    await page.evaluate(() => {
+      const makeRange = document.createRange.bind(document);
+      window.createdRanges = 0;
+      document.createRange = () => { window.createdRanges++; return makeRange(); };
+    });
+    await page.click('#search-next');
+    await page.waitForFunction(() => document.querySelector('#footer-status').textContent === 'Совпадение 1 из 5000');
+    await page.waitForFunction(() => getSelection().toString() === 'поиск');
+    assert.ok(await page.evaluate(() => window.createdRanges < 10), 'search created live ranges for offscreen results');
+    await page.click('#search-next');
+    await page.waitForFunction(() => document.querySelector('#footer-status').textContent === 'Совпадение 2 из 5000');
+    assert.ok(await page.evaluate(() => getSelection().anchorOffset > 0));
+    console.log('PASS short final chapter and lazy search with 5000 matches');
     for (const [key,message] of [['locked','DRM'],['damaged','Не удалось прочитать MOBI']]) {
       await page.click('[data-book-id="place-'+key+'"]');
       await page.waitForFunction(text=>document.querySelector('#reader small')?.textContent.includes(text),message);

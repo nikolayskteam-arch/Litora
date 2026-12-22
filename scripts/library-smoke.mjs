@@ -208,6 +208,7 @@ try {
   await page.waitForSelector('#catalog-query');
   const current = () => page.evaluate(()=>window.saved.books[0]);
   const before = await current();
+  const stableCard = await page.locator('.catalog-card').nth(1).elementHandle();
   assert.equal(await page.locator('.catalog-card').count(),48);
   assert.equal(await page.textContent('#catalog-count'),'Найдено 1000 из 1000');
   assert.ok(await page.locator('#reader-view').evaluate(node => node.inert && node.clientWidth>0));
@@ -229,6 +230,7 @@ try {
 
   await page.click('#open-library');
   await page.waitForSelector('#catalog-query');
+  assert.ok(await stableCard.evaluate(node => node.isConnected), 'catalog discarded an unchanged card on return');
   await page.evaluate(()=>document.querySelector('#toast').classList.remove('show'));
   for (const [theme,width,height,layout] of [
     ['dark',1440,940,'grid'],['light',1050,680,'list'],['sepia',1050,680,'grid']
