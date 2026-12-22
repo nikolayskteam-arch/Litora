@@ -25,7 +25,8 @@ test('cover images only accept bounded base64 raster data URLs', () => {
 test('book validation rejects unsupported formats and malformed IDs', () => {
   assert.equal(safeId(id), true);
   assert.equal(cleanBook({ id:'bad', file:'x.epub', format:'epub' }), null);
-  assert.equal(cleanBook({ id, file:'x.mobi', format:'mobi' }), null);
+  assert.equal(cleanBook({ id, file:'x.mobi', format:'mobi' }).format, 'mobi');
+  assert.equal(cleanBook({ id, file:'x.xyz', format:'xyz' }), null);
 });
 
 test('null bookmark offsets stay null and numeric data is clamped', () => {

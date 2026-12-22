@@ -500,3 +500,22 @@ test('a missing cover can be regenerated and unrelated edits leave it intact', a
   await store.save({generation:0,books:[{...edit,position:30}]});
   assert.equal((await store.snapshot()).books[0].coverDataUrl,cover);
 });
+
+test('MOBI survives import, a ZIP round trip and reading-state restoration', async t => {
+  const {mobiFixture} = await import('../scripts/reading-place-smoke.mjs');
+  const bytes = mobiFixture('<h2>Вторая</h2><p>Книга для проверки</p>', {compressed:true});
+  const {dir, store, add} = await library(t);
+  const book = await add('Проверка.MOBI',bytes);
+  assert.equal(book.format, 'mobi');
+  const data = await store.snapshot();
+  data.books[0].progress = 0.4;
+  data.books[0].bookmarks = [{quote:'Книга для проверки', note:'Тест'}];
+  await store.save(data);
+  const zip = path.join(dir,'library.zip');
+  await store.exportZip(zip);
+  await store.remove(book.id);
+  const restored = await store.importZip(zip);
+  assert.equal(restored.books[0].progress,0.4);
+  assert.equal(restored.books[0].bookmarks[0].note,'Тест');
+  assert.deepEqual((await store.readBook(book.id)).bytes,bytes);
+});

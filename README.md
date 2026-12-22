@@ -12,7 +12,7 @@
 
 ## Что можно читать
 
-EPUB, FB2, PDF, TXT, DOCX, RTF, Markdown, HTML и комиксы в CBZ.
+EPUB, FB2, MOBI без DRM (с версии 1.13.0), PDF, TXT, DOCX, RTF, Markdown, HTML и комиксы в CBZ.
 
 ## Что умеет читалка
 
@@ -56,7 +56,7 @@ npm run check
 npm run dist:win
 ```
 
-Готовый файл появится в папке `release-1.12.1/`.
+Готовый файл появится в папке `release-1.13.0/`.
 
 [Автоматические проверки на Windows](https://github.com/nikolayskteam-arch/Litora/actions/workflows/build-windows.yml) собирают программу из исходников, запускают готовый EXE и проверяют библиотеку, прокрутку и переходы по большой книге EPUB. Сборки в GitHub Actions хранятся 30 дней.
 

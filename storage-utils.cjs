@@ -12,7 +12,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   smoothScrolling: true,
   autoScrollSpeed: 60
 });
-const SUPPORTED_FORMATS = new Set(['epub','fb2','txt','pdf','cbz','docx','rtf','md','markdown','html','htm']);
+const SUPPORTED_FORMATS = new Set(['epub','fb2','mobi','txt','pdf','cbz','docx','rtf','md','markdown','html','htm']);
 
 function finiteNumber(value, fallback, min, max) {
   const number = Number(value);
