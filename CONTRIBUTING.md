@@ -1,55 +1,52 @@
-# Contributing to Litora
+# Как предложить правку в Litora
 
-Thanks for helping improve Litora.
+Если нашли баг, расскажите, как его повторить, что произошло и чего вы ожидали. Если уже починили — присылайте правку.
 
-## Before changing code
+## С чего начать
 
-1. Start from the latest `main`.
-2. Create a focused branch:
-   - `fix/<short-description>` for bug fixes;
-   - `feat/<short-description>` for features;
-   - `chore/<short-description>` for maintenance and documentation.
-3. Keep each pull request focused on one change.
+1. Обновите локальную ветку `main`.
+2. Создайте отдельную ветку. Для исправлений используйте `fix/краткое-описание`, для новых функций — `feat/краткое-описание`, для документации и обслуживания — `chore/краткое-описание`.
+3. Присылайте по одному изменению на каждый запрос на слияние.
 
-After a pull request is merged, the repository cleanup workflow removes its head branch when the branch still points to the exact merged commit and no open pull request uses it.
+Актуальный код лежит в корне проекта и в `src/`. В папке `archive/` хранятся старые версии. Для новых правок берите исходники из `main`.
 
-## Local development
+После слияния GitHub Actions удаляет исходную ветку, если в ней не появилось новых коммитов и её больше не использует ни один открытый запрос на слияние.
 
-Requirements: Windows for the packaged desktop app, Node.js `>=22.12.0`, and npm.
+## Как запустить и проверить
+
+Для сборки нужны Windows, Node.js версии 22.12.0 или новее и npm. Выполняйте команды в корне проекта.
+
+Установка зависимостей и запуск в режиме разработки
 
 ```powershell
 npm ci
 npm run dev
 ```
 
-Before opening a pull request, run:
+Проверка синтаксиса и модульные тесты перед отправкой правки
 
 ```powershell
 npm run check
 ```
 
-To build the portable Windows executable:
+Сборка переносной версии для Windows x64
 
 ```powershell
 npm run dist:win
 ```
 
-The output is written to `release-1.12.1/`.
+Готовая программа появится в папке `release-1.12.1/`.
 
-## Reader and EPUB changes
+## Если меняете режим чтения или работу с EPUB
 
-- Add or update regression tests in `tests/`.
-- Prefer tests that verify the actual visible reader result, not only internal state or CSS classes.
-- When investigating an EPUB, record its format, spine/TOC characteristics and reproducible navigation steps.
-- Do not commit copyrighted books, personal libraries, backups, reading history, or other user data. Share a test book privately when permission allows.
-- Avoid fixed sleeps as a substitute for waiting on a real reader state or navigation event.
+- Добавьте или обновите тест в `tests/`, чтобы поймать ошибку, если она вернётся.
+- Проверяйте, что видит читатель. Например, после перехода по оглавлению убедитесь, что на экране появился нужный абзац. Одной проверки состояния программы или класса CSS мало.
+- Для ошибки в EPUB укажите версию формата, порядок разделов (`spine`), особенности оглавления и последовательность переходов.
+- Дождитесь нужного события или состояния читалки. Избегайте пауз фиксированной длины.
+- Не добавляйте в репозиторий чужие книги, личные библиотеки, резервные копии, историю чтения и другие пользовательские данные. Тестовую книгу передавайте лично, только если у вас есть на это разрешение.
 
-## Pull requests
+## Что написать в запросе на слияние
 
-- Explain the problem and the intended behavior.
-- Include reproduction steps for bug fixes.
-- List the tests you ran and their results.
-- Update `CHANGELOG.md` when a user-visible behavior changes.
-- Keep generated installers, temporary logs, and local build output out of commits.
+Опишите проблему и ожидаемое поведение. Для исправлений укажите шаги, по которым можно повторить ошибку. Перечислите выполненные проверки и их результаты.
 
-The Git-tracked application source lives at the repository root and under `src/`. The `archive/` directory is historical reference material; do not use it as the source for new changes.
+Если изменилось поведение программы для читателя, обновите [историю версий](CHANGELOG.md). Не добавляйте в коммиты установщики, временные журналы и файлы локальной сборки.
