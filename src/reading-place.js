@@ -137,7 +137,7 @@ export function followReading({ state, target, reader, paused, select, findAncho
       if (group.length) previous = group.at(-1).index;
     }
   }
-  let place, pending, frame, captureTimer, until, settled;
+  let place, pending, frame, until, settled;
   const ready = () => state.ready && !paused() && !state.pendingTocNavigation && !controller.signal.aborted;
   function capture() {
     if (!ready() || pending) return;
@@ -161,11 +161,9 @@ export function followReading({ state, target, reader, paused, select, findAncho
     }
     const index = chapterAtLine(state,surface().getBoundingClientRect(),visibleViews(state.rendition),markers,sections,findAnchor);
     if (index >= 0) select(index);
-    // Keep scroll work small, even for long books and automatic scrolling.
-    if (!captureTimer) {
-      capture();
-      captureTimer = setTimeout(() => { captureTimer=0; capture(); }, 65);
-    }
+    // Keep the last painted line even if resize interrupts a scroll animation.
+    // The animation-frame scheduler already coalesces scroll and relocation events.
+    capture();
   }
   function schedule() {
     if (!frame && !controller.signal.aborted) frame = requestAnimationFrame(update);
@@ -192,11 +190,10 @@ export function followReading({ state, target, reader, paused, select, findAncho
   state.rendition?.on('rendered',schedule);
   capture();
   schedule();
-  return {capture, cancel, schedule, destroy() {
+  return {capture, cancel, destroy() {
     controller.abort();
     state.rendition?.off('relocated',schedule);
     state.rendition?.off('rendered',schedule);
-    clearTimeout(captureTimer);
     cancelAnimationFrame(frame);
   }};
 }

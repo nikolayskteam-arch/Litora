@@ -117,6 +117,19 @@ export async function checkReadingPlace(browser) {
       await chapter('Первая');
       await page.click('[data-toc-index="1"]');
       await chapter('Вторая');
+      if (format !== 'epub') {
+        // Resize immediately after a jump over many screens. No intermediate
+        // chapter should take over while the paragraphs are reflowing.
+        await page.click('[data-toc-index="0"]');
+        await page.click('[data-toc-index="1"]');
+        await page.setViewportSize({width:1550,height:910});
+        await page.waitForTimeout(500);
+        await chapter('Вторая');
+        const top = await offset();
+        assert.ok(top != null && top >= 0 && top < 220,format+' immediate resize '+top);
+        await page.setViewportSize({width:1050,height:690});
+        await page.waitForTimeout(350);
+      }
       console.log('PASS chapter tracking and resize',format);
     }
     await page.click('[data-book-id="place-txt"]');

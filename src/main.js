@@ -2443,15 +2443,20 @@ async function openTocItem(index) {
       const targetRect = target.getBoundingClientRect();
       const readerRect = reader.getBoundingClientRect();
       const left = reader.scrollLeft + targetRect.left - readerRect.left - 18;
-      reader.scrollTo({ left: Math.max(0, left), behavior: scrollBehavior() });
+      const distant = Math.abs(left - reader.scrollLeft) > 3 * reader.clientWidth;
+      reader.scrollTo({ left: Math.max(0, left), behavior: distant ? 'instant' : scrollBehavior() });
     } else {
       const viewport = $('reader-viewport');
       const targetRect = target.getBoundingClientRect();
       const viewportRect = viewport.getBoundingClientRect();
       const top = viewport.scrollTop + targetRect.top - viewportRect.top - 18;
-      viewport.scrollTo({ top: Math.max(0, top), behavior: scrollBehavior() });
+      // A long animated jump would select every intervening chapter, and a
+      // window resize midway would keep one of those intermediate locations.
+      const distant = Math.abs(top - viewport.scrollTop) > 3 * viewport.clientHeight;
+      viewport.scrollTo({ top: Math.max(0, top), behavior: distant ? 'instant' : scrollBehavior() });
     }
     selectChapter(index);
+    state.tracker?.capture();
   } catch (err) {
     if (tocNavigationId !== null && state.pendingTocNavigation?.id !== tocNavigationId) return;
     console.error('Litora: TOC navigation failed', { index, item, format: state.currentFormat }, err);
