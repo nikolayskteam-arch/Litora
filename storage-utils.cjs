@@ -58,21 +58,30 @@ function safeCoverDataUrl(value) {
   if (typeof value !== 'string' || value.length > 2_000_000) return '';
   return /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/]+=*$/i.test(value) ? value : '';
 }
-function cleanReadingDays(value) {
+function cleanReadingDays(value,validDates) {
   const days = {};
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return days;
-  for (const [key,seconds] of Object.entries(value)) {
-    if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(key) || !Number.isSafeInteger(seconds) || seconds <= 0) continue;
-    const date = new Date(key+'T00:00:00Z');
-    if (Number.isFinite(date.getTime()) && date.toISOString().startsWith(key)) days[key] = Math.min(seconds,25*3600);
+  let total = 0;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {days,total};
+  for (const key of Object.keys(value)) {
+    const seconds = value[key];
+    if (!Number.isSafeInteger(seconds) || seconds <= 0) continue;
+    // Validate a shared date once per manifest. Durations remain per book.
+    if (!validDates?.has(key)) {
+      if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(key)) continue;
+      const date = new Date(key+'T00:00:00Z');
+      if (!Number.isFinite(date.getTime()) || !date.toISOString().startsWith(key)) continue;
+      validDates?.add(key);
+    }
+    days[key] = Math.min(seconds,25*3600);
+    total += days[key];
   }
-  return days;
+  return {days,total};
 }
 
-function cleanBook(book) {
+function cleanBook(book,validDates) {
   if (!book || typeof book !== 'object' || !safeId(book.id)) return null;
   const file = safeFileName(book.file);
-  const readingDays = cleanReadingDays(book.readingDays);
+  const {days:readingDays,total} = cleanReadingDays(book.readingDays,validDates);
   const format = String(book.format || path.extname(file).slice(1)).toLowerCase();
   if (!SUPPORTED_FORMATS.has(format)) return null;
   const bookmarks = Array.isArray(book.bookmarks) ? book.bookmarks.map(b => ({
@@ -109,8 +118,7 @@ function cleanBook(book) {
     favorite: book.favorite === true,
     collection: String(book.collection || '').slice(0, 80),
     readingDays,
-    readingSeconds: Math.max(finiteNumber(book.readingSeconds, 0, 0, Number.MAX_SAFE_INTEGER),
-      Object.values(readingDays).reduce((sum,time)=>sum+time,0)),
+    readingSeconds: Math.max(finiteNumber(book.readingSeconds, 0, 0, Number.MAX_SAFE_INTEGER),total),
     sha256: /^[a-f0-9]{64}$/i.test(book.sha256 || '') ? book.sha256 : '',
     bookmarks,
     settings: cleanBookSettings(book.settings)

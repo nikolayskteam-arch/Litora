@@ -22,6 +22,53 @@ test('midnight splits the actual session, not the legacy total',()=>{
   assert.equal(summary.best[1].titles.length,2);
 });
 
+test('short reading sessions accumulate per book and skip paused intervals',()=>{
+  const start = new Date(2026,1,1,9).getTime();
+  const a = {}, b = {};
+  assert.equal(recordReading(a,start,start+650),0);
+  assert.equal(recordReading(b,start+650,start+1400),0);
+  assert.equal(recordReading(a,start+90000,start+90400),1);
+  assert.equal(recordReading(b,start+90400,start+90700),1);
+  assert.equal(recordReading(a,start+90700,start+90700),0);
+  assert.deepEqual(a.readingDays,{'2026-02-01':1});
+  assert.deepEqual(b.readingDays,a.readingDays);
+  assert.equal(readingSummary([a,b]).total,2);
+});
+
+test('a carried fraction cannot create a reading day during a long pause',()=>{
+  const book = {};
+  const start = new Date(2026,1,1,12).getTime();
+  const midnight = new Date(2026,1,5).getTime();
+  assert.equal(recordReading(book,start,start+650),0);
+  assert.equal(recordReading(book,midnight,midnight+350),1);
+  assert.deepEqual(book.readingDays,{'2026-02-05':1});
+});
+
+test('capped session crosses local midnight without crediting hours away',()=>{
+  const midnight = new Date(2028,2,1).getTime();
+  const book = {readingSeconds:65};
+  assert.equal(recordReading(book,midnight-7200000,midnight+15000),60);
+  assert.deepEqual(book.readingDays,{'2028-02-29':45,'2028-03-01':15});
+  assert.equal(book.readingSeconds,125);
+});
+
+test('calendar ranks daily totals and reads titles only for a selected day',()=>{
+  let lookups = 0;
+  const book = (name,readingDays)=>({
+    get title() { lookups++; return name; },
+    readingDays, readingSeconds:Object.values(readingDays).reduce((a,b)=>a+b,0)
+  });
+  const s = readingSummary([book('А',{'2026-03-02':60,'2026-01-10':45}),
+    book('Б',{'2026-01-10':25}),book('В',{'2025-11-18':30})]);
+  assert.equal(s.total,160);
+  assert.equal(s.earliest,'2025-11-18');
+  assert.equal(s.best[0],'2026-01-10');
+  assert.equal(s.best[1].seconds,70);
+  assert.equal(lookups,0);
+  assert.deepEqual(s.days.get('2026-01-10').titles,[['А',45],['Б',25]]);
+  assert.equal(lookups,2);
+});
+
 test('reject invalid imported dates, durations and impossible leap days',()=>{
   const book = cleanBook({id:'valid-id',file:'story.txt',readingDays:{
     '2024-02-29':400,'2025-02-29':20,'2025-02-28':-200,'2025-01-01':'300','bad':8
@@ -59,6 +106,23 @@ test('switching books while restoring an EPUB does not leak old history',async()
   resolve(true);
   await pending;
   assert.deepEqual(flags,[false,false]);
+});
+
+test('history keeps exactly the last 64 jumps and can replay all of them',async()=>{
+  let at, flags;
+  const history = createJumpHistory(()=>at,p=>{at=p;return true;},(...v)=>flags=v);
+  for (let n=0;n<75;n++) history.record({n});
+  at = {n:75};
+  for (let n=74;n>=11;n--) {
+    await history.go();
+    assert.equal(at.n,n);
+  }
+  assert.deepEqual(flags,[false,true]);
+  for (let n=12;n<=75;n++) {
+    await history.go(true);
+    assert.equal(at.n,n);
+  }
+  assert.deepEqual(flags,[true,false]);
 });
 
 test('resolve nested EPUB notes relative to the source chapter',()=>{

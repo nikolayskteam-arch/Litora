@@ -70,7 +70,7 @@ async function makeBooks() {
   return {
     mobi:[...mobiFixture(body.replace('<h2 id="two">','<mbp:pagebreak/><h2 id="two">'),{compressed:true})],
     illustrated:[...mobiFixture('<h2>Рисунки</h2><p>Текст</p><img recindex="1"><img recindex="1">',{image:true})],
-    html:[...Buffer.from('<h1>Начало</h1>'+('<p>Рыба <em>текст</em> '+'поиск '.repeat(10)+'</p>').repeat(500)+'<h2 id="end">Финал</h2><p>Конец.</p>')],
+    html:[...Buffer.from('<h1>Начало</h1><a href="#note">К примечанию</a>'+('<p>Рыба <em>текст</em> '+'поиск '.repeat(10)+'</p>').repeat(500)+'<h2 id="end">Финал</h2><p><a name="note">Конец.</a></p>')],
     fb2:[...Buffer.from('<FictionBook><description><title-info><book-title>Книга FB2</book-title></title-info></description><body><section><title>Первая</title>'+paragraphs+'</section><section><title>Вторая</title><p id="marker">Маяк позиции</p>'+paragraphs+'</section></body></FictionBook>')],
     txt:[...Buffer.from('Глава 1\n\n'+('Пробный текст.\n\n').repeat(70)+'Глава 2\n\n'+('Пробный текст.\n\n').repeat(70))],
     epub:[...await zip.generateAsync({type:'uint8array'})],
@@ -92,7 +92,13 @@ export async function checkReadingPlace(browser) {
       window.litora = {
         getInitialData:async()=>({books,settings:{textWidth:1050},generation:0}),
         readBook:async id=>({bytes:Uint8Array.from(data[id.slice(6)])}),
-        saveState:async()=>true, rendererReady:async()=>{}, onMenuAction:()=>{}
+        saveState:async data=>{
+          const txt = data.books.find(b=>b.format==='txt');
+          if (txt) window.savedTxt = structuredClone(txt);
+          return true;
+        },
+        exportBackup:async()=>{ window.exportedTxt = window.savedTxt; return true; },
+        rendererReady:async()=>{}, onMenuAction:()=>{}
       };
     },await makeBooks());
     await page.goto(new URL('../dist/index.html',import.meta.url).href);
@@ -171,6 +177,14 @@ export async function checkReadingPlace(browser) {
       }
       console.log('PASS chapter tracking and resize',format);
     }
+    await page.evaluate(()=>{
+      const RealDate = Date;
+      window.simulated = new Date(2030,0,31,23,59,48).getTime();
+      window.Date = class extends RealDate {
+        constructor(...args) { super(...(args.length ? args : [Date.now()])); }
+        static now() { return window.simulated; }
+      };
+    });
     await page.click('[data-book-id="place-txt"]');
     await chapter('Глава 1');
     await page.click('[data-toc-index="1"]');
@@ -178,29 +192,42 @@ export async function checkReadingPlace(browser) {
     await page.waitForTimeout(700);
     await chapter('Глава 2');
     console.log('PASS numbered TXT chapters');
+    await page.evaluate(()=>window.simulated+=12600);
+    await page.click('#export-backup');
+    await page.waitForFunction(()=>window.exportedTxt);
+    assert.deepEqual(await page.evaluate(()=>window.exportedTxt.readingDays),{'2030-01-31':12});
+    await page.click('#open-settings');
+    await page.evaluate(()=>window.simulated+=90000);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#settings-modal',{state:'hidden'});
     await page.evaluate(()=>{
-      const RealDate = Date;
-      const simulated = RealDate.now()+35000;
-      window.Date = class extends RealDate {
-        constructor(...args) { super(...(args.length ? args : [Date.now()])); }
-        static now() { return simulated; }
-      };
+      Object.defineProperty(document,'hasFocus',{configurable:true,value:()=>false});
+      window.dispatchEvent(new Event('blur'));
+      window.simulated += 90000;
+      delete document.hasFocus;
+      window.dispatchEvent(new Event('focus'));
     });
+    await page.evaluate(()=>window.simulated+=22400);
     await page.click('#open-stats');
     await page.waitForSelector('#stats-modal[open]');
-    assert.match(await page.innerText('#stats-titles'),/txt/i);
+    const txtTime = () => page.locator('#stats-titles li').filter({hasText:'txt'}).locator('b').innerText();
+    assert.equal(await txtTime(),'23 с');
     assert.ok(await page.locator('#stats-days [data-level]').count()>0);
+    await page.click('#stats-prev');
+    assert.equal(await txtTime(),'12 с');
+    await page.click('#stats-today');
+    assert.equal(await txtTime(),'23 с');
     const total = await page.innerText('#stats-total');
     await page.evaluate(()=>{
       const now = Date.now();
       Date.now = () => now+90000;
     });
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(150);
+    await page.waitForSelector('#stats-modal',{state:'hidden'});
     await page.click('#open-stats');
     assert.equal(await page.innerText('#stats-total'),total);
     await page.keyboard.press('Escape');
-    console.log('PASS reading calendar and pause');
+    console.log('PASS backup before timer tick, month rollover, settings, focus and calendar pauses');
     await page.click('[data-book-id="place-illustrated"]');
     await chapter('Рисунки');
     await page.waitForFunction(() => {
@@ -213,6 +240,12 @@ export async function checkReadingPlace(browser) {
     console.log('PASS MOBI cover at offset zero and repeated illustration after worker shutdown');
     await page.click('[data-book-id="place-html"]');
     await chapter('Начало');
+    await page.click('#reader a[href="#note"]');
+    await chapter('Финал');
+    assert.ok(await page.locator('#reader a[name="note"]').evaluate(node =>
+      node.getBoundingClientRect().bottom <= document.querySelector('#reader-viewport').getBoundingClientRect().bottom));
+    await page.click('#jump-back');
+    await chapter('Начало');
     await page.click('[data-toc-index="1"]');
     await page.waitForFunction(() => {
       const reader = document.querySelector('#reader-viewport');
@@ -222,6 +255,13 @@ export async function checkReadingPlace(browser) {
     });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await chapter('Финал');
+    await page.click('[data-toc-index="1"]');
+    await page.click('#jump-back');
+    await chapter('Начало');
+    assert.equal(await page.isDisabled('#jump-back'),true);
+    await page.click('#jump-forward');
+    await chapter('Финал');
+    console.log('PASS named anchor and no empty history step at book end');
     await page.fill('#book-search','поиск');
     await page.evaluate(() => {
       const makeRange = document.createRange.bind(document);
@@ -236,6 +276,23 @@ export async function checkReadingPlace(browser) {
     await page.waitForFunction(() => document.querySelector('#footer-status').textContent === 'Совпадение 2 из 5000');
     assert.ok(await page.evaluate(() => getSelection().anchorOffset > 0));
     console.log('PASS short final chapter and lazy search with 5000 matches');
+    await page.click('#open-settings');
+    await page.selectOption('#setting-mode','pages');
+    await page.uncheck('#setting-smooth-scroll');
+    await page.click('#settings-save');
+    await page.waitForSelector('#reader.page-mode');
+    const column = await page.locator('#reader').evaluate(r=>{
+      r.scrollTo({left:8*r.clientWidth+35,behavior:'instant'});
+      return r.scrollLeft;
+    });
+    assert.ok(column>0);
+    await page.click('[data-toc-index="1"]');
+    await page.waitForFunction(left=>document.querySelector('#reader').scrollLeft>left,column);
+    await page.focus('#progress-track');
+    await page.keyboard.press('Alt+ArrowLeft');
+    await page.waitForSelector('#jump-forward:enabled');
+    assert.equal(await page.locator('#reader').evaluate(r=>r.scrollLeft),column);
+    console.log('PASS paginated history restores horizontal offset with focused slider');
     for (const [key,message] of [['locked','DRM'],['damaged','Не удалось прочитать MOBI']]) {
       await page.click('[data-book-id="place-'+key+'"]');
       await page.waitForFunction(text=>document.querySelector('#reader small')?.textContent.includes(text),message);

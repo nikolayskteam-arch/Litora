@@ -485,6 +485,29 @@ test('inline covers migrate on write, remain in exports and survive previous-man
   assert.equal((await other.snapshot()).books[0].coverDataUrl,cover);
 });
 
+test('cached position updates keep the previous cover for exactly one backup rotation', async t => {
+  const { store, root, add } = await library(t);
+  const book = await add('cover-change.txt');
+  const save = edit => store.save({generation:0,books:[{...book,...edit}]});
+  const old = 'data:image/png;base64,QUJD', next = 'data:image/png;base64,REVG';
+  const covers = path.join(root,'covers');
+  await save({coverDataUrl:old});
+  await save({progress:.1});
+  await save({progress:.2});
+  await save({progress:.3,coverDataUrl:next});
+  const prior = JSON.parse(await fs.readFile(path.join(root,'library.json.bak'),'utf8')).books[0];
+  assert.equal(prior.progress,.2);
+  const oldFile = path.join(covers,prior.coverKey+'.cover');
+  assert.equal(await fs.readFile(oldFile,'utf8'),old);
+  await save({progress:.4});
+  await assert.rejects(fs.access(oldFile),{code:'ENOENT'});
+  assert.equal((await store.snapshot()).books[0].coverDataUrl,next);
+  await fs.writeFile(path.join(root,'library.json'),'bad');
+  const restored = (await store.snapshot()).books[0];
+  assert.equal(restored.progress,.3);
+  assert.equal(restored.coverDataUrl,next);
+});
+
 test('a missing cover can be regenerated and unrelated edits leave it intact', async t => {
   const { store, root, add } = await library(t);
   const title = await add('repair-cover.txt');
@@ -518,6 +541,31 @@ test('MOBI survives import, a ZIP round trip and reading-state restoration', asy
   assert.equal(restored.books[0].progress,0.4);
   assert.equal(restored.books[0].bookmarks[0].note,'Тест');
   assert.deepEqual((await store.readBook(book.id)).bytes,bytes);
+});
+
+test('opening after a cached save rechecks book bytes and a replaced manifest', async t => {
+  const {store,root,add} = await library(t);
+  const book = await add('open.txt','original');
+  await store.save({generation:0,books:[{...book,progress:.1}]});
+  assert.equal((await store.readBook(book.id)).bytes.toString(),'original');
+  await fs.writeFile(path.join(root,'books',book.file),'changed');
+  await assert.rejects(store.readBook(book.id),/Файл книги повреждён/);
+  await fs.writeFile(path.join(root,'library.json'),JSON.stringify({books:[]}));
+  await assert.rejects(store.readBook(book.id),/Книга не найдена/);
+});
+
+test('shared calendar dates still validate each book duration independently',async t=>{
+  const {store,root,add} = await library(t);
+  await add('one.txt');
+  await add('two.txt');
+  const data = await store.snapshot();
+  data.books[0].readingDays = {'2024-02-29':123,'2026-02-29':15};
+  data.books[1].readingDays = {'2024-02-29':-7,'2026-02-29':22,'2024-03-01':86400};
+  await fs.writeFile(path.join(root,'library.json'),JSON.stringify(data));
+  const { books } = await store.snapshot();
+  assert.deepEqual(books[0].readingDays,{'2024-02-29':123});
+  assert.deepEqual(books[1].readingDays,{'2024-03-01':86400});
+  assert.equal(books[1].readingSeconds,86400);
 });
 
 test('a cached position save respects a replaced manifest and preserves its exact recovery copy', async t => {

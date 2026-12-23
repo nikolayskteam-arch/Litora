@@ -3,15 +3,23 @@ export function dayKey(date) {
   return [date.getFullYear(),pad(date.getMonth()+1),pad(date.getDate())].join('-');
 }
 
-// Count complete seconds only. Split the capped interval at local midnight,
-// including nights where daylight saving changes the length of a day.
+// Keep sub-second remainders per book in memory. Repeated short sessions
+// must not lose nearly a second at every pause or charge another book.
+const remainders = new WeakMap();
 export function recordReading(book, start, end) {
-  const seconds = Math.min(60, Math.floor((end-start)/1000));
-  if (!(seconds > 0)) return 0;
+  if (!Number.isFinite(end-start) || end <= start) return 0;
+  const ms = Math.min(60000,end-start) + (remainders.get(book) || 0);
+  const seconds = Math.floor(ms/1000);
+  const remainder = ms % 1000;
+  remainders.set(book,remainder);
+  if (!seconds) return 0;
   book.readingSeconds = (book.readingSeconds || 0) + seconds;
   const days = book.readingDays ??= {};
-  let cursor = Math.floor(end/1000)-seconds;
-  const stop = cursor+seconds;
+  // Split at local midnight, including days with daylight saving changes.
+  // Attribute a carried fraction to the day the second completed, even
+  // just after midnight when the preceding day had no reading session.
+  const stop = Math.ceil((end-remainder)/1000);
+  let cursor = stop-seconds;
   while (cursor < stop) {
     const date = new Date(cursor*1000);
     const key = dayKey(date);
@@ -22,24 +30,46 @@ export function recordReading(book, start, end) {
   return seconds;
 }
 
+// Only the selected date needs book titles. Avoid keeping a second copy
+// of the entire reading history while browsing the calendar.
+function dailyTotal(books,key) {
+  return {
+    seconds:0,
+    get titles() {
+      const rows = [];
+      for (const book of books) {
+        const time = book.readingDays?.[key];
+        if (time) rows.push([book.title || book.name,time]);
+      }
+      return rows;
+    }
+  };
+}
+
 export function readingSummary(books) {
   const days = new Map(), authors = new Map();
-  let total = 0, finished = 0;
+  let total = 0, finished = 0, earliest, best;
   for (const book of books) {
     const time = book.readingSeconds || 0;
     total += time;
     if (book.status === 'finished') finished++;
     const author = book.author?.trim();
     if (author && time) authors.set(author,(authors.get(author)||0)+time);
-    for (const [key,seconds] of Object.entries(book.readingDays || {})) {
-      if (!days.has(key)) days.set(key,{seconds:0, titles:[]});
-      const day = days.get(key);
-      day.seconds += seconds;
-      day.titles.push([book.title || book.name,seconds]);
+    for (const key in book.readingDays) {
+      if (!Object.hasOwn(book.readingDays,key)) continue;
+      let day = days.get(key);
+      if (!day) {
+        day = dailyTotal(books,key);
+        days.set(key,day);
+      }
+      day.seconds += book.readingDays[key];
     }
   }
-  const best = [...days].sort((a,b)=>b[1].seconds-a[1].seconds)[0];
-  return {total, finished, days, best, authors:[...authors].sort((a,b)=>b[1]-a[1]).slice(0,3)};
+  for (const entry of days) {
+    if (!best || entry[1].seconds > best[1].seconds) best = entry;
+    if (!earliest || entry[0] < earliest) earliest = entry[0];
+  }
+  return {total, finished, days, earliest, best, authors:[...authors].sort((a,b)=>b[1]-a[1]).slice(0,3)};
 }
 
 function duration(seconds) {
@@ -49,12 +79,15 @@ function duration(seconds) {
 }
 
 export function showStats(dialog, books) {
-  const {days,total,finished,best,authors} = readingSummary(books);
+  const {days,total,finished,earliest,best,authors} = readingSummary(books);
   const el = id => dialog.querySelector('#stats-'+id);
   const today = new Date();
+  const todayKey = dayKey(today);
   const first = new Date(today.getFullYear(),today.getMonth(),1);
   const current = first.getTime();
-  const dateLabel = key => new Date(key+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'});
+  const fullDate = new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric'});
+  const month = new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric'});
+  const dateLabel = key => fullDate.format(new Date(key+'T12:00:00'));
   const rank = (node,rows,empty) => {
     node.replaceChildren();
     if (!rows.length) node.textContent = empty;
@@ -82,7 +115,7 @@ export function showStats(dialog, books) {
   }
 
   function render() {
-    el('month').textContent = first.toLocaleDateString('ru-RU',{month:'long',year:'numeric'});
+    el('month').textContent = month.format(first);
     const grid = el('days');
     grid.replaceChildren();
     let sum = 0, active = 0, latest;
@@ -95,9 +128,9 @@ export function showStats(dialog, books) {
       cell.textContent = date.getDate();
       if (date.getDate()===1) cell.style.gridColumnStart = (date.getDay()+6)%7+1;
       cell.disabled = date > today;
-      cell.title = dateLabel(key)+' · '+duration(time);
+      cell.title = fullDate.format(date)+' · '+duration(time);
       cell.setAttribute('aria-label',cell.title);
-      if (key===dayKey(today)) cell.setAttribute('aria-current','date');
+      if (key===todayKey) cell.setAttribute('aria-current','date');
       if (time) {
         latest = key;
         sum += time;
@@ -110,12 +143,17 @@ export function showStats(dialog, books) {
     el('sum').textContent = duration(sum);
     el('active').textContent = 'Дней чтения за месяц — '+active;
     el('next').disabled = first.getTime() >= current;
-    el('prev').disabled = ![...days.keys()].some(key=>key<dayKey(first));
-    select(first.getTime()===current ? dayKey(today) : latest || dayKey(first));
+    el('prev').disabled = !earliest || earliest >= dayKey(first);
+    select(first.getTime()===current ? todayKey : latest || dayKey(first));
   }
   el('prev').onclick = () => { first.setMonth(first.getMonth()-1); render(); };
   el('next').onclick = () => { first.setMonth(first.getMonth()+1); render(); };
   el('today').onclick = () => { first.setTime(current); render(); };
   render();
+  dialog.addEventListener('close',()=>{
+    if (dialog.open) return;
+    el('prev').onclick = el('next').onclick = el('today').onclick = null;
+    for (const id of ['days','titles','authors']) el(id).replaceChildren();
+  },{once:true});
   dialog.showModal();
 }

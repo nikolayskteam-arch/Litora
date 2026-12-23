@@ -21,20 +21,21 @@ async function atomicWrite(file, write) {
   try {
     await write(temp);
     await fs.rename(temp, file);
-  } finally {
-    await fs.rm(temp, { force: true });
+  } catch (error) {
+    await fs.rm(temp, { force:true }).catch(() => {});
+    throw error;
   }
 }
 
 function parseState(parsed, local = false) {
   if (!Array.isArray(parsed?.books)) throw new Error('В library.json отсутствует список книг');
-  const ids = new Set();
+  const ids = new Set(), validDates = new Set();
   const books = parsed.books.map(entry => {
     if (entry?.sha256 != null && entry.sha256 !== '' &&
         (typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(entry.sha256))) {
       throw new Error('Некорректная контрольная сумма книги в library.json');
     }
-    const book = cleanBook(entry);
+    const book = cleanBook(entry,validDates);
     if (!book || !entry.file || book.file !== entry.file || ids.has(book.id)) {
       throw new Error('Некорректная или повторяющаяся запись книги в library.json');
     }
@@ -159,14 +160,14 @@ function createStore(root, options = {}) {
     return { version:1, books:expanded, settings };
   }
 
-  // Only save() reuses a snapshot. It replaces edited records instead of
-  // mutating them. Always compare the actual file, including on portable drives
+  // readBook() only reads fields and save() replaces edited records instead
+  // of mutating them. Always compare the actual file, including on portable drives
   // where timestamps alone may miss a replacement or a damaged manifest.
   let lastSave;
-  async function readManifest(forSave = false) {
+  async function readManifest(allowReuse = false) {
     try {
       const raw = await fs.readFile(file, 'utf8');
-      if (forSave && lastSave?.raw === raw) return lastSave;
+      if (allowReuse && lastSave?.raw === raw) return lastSave;
       return { raw, state:parseState(JSON.parse(raw), true) };
     }
     catch (primary) {
@@ -198,7 +199,12 @@ function createStore(root, options = {}) {
     });
     if (previous === next) return;
     let expired = [], retiredCovers = [];
-    if (previous !== null) {
+    // When the previous save only changed metadata, all files in its backup
+    // are still referenced by the verified primary manifest. Nothing can
+    // expire on this rotation, even if a cover changes in the new edit.
+    const sameAssets = base && base === lastSave && base.sameAssets;
+    lastSave = null;
+    if (previous !== null && !sameAssets) {
       // A replaced book remains available to the previous-state backup until rotation.
       let older;
       try { older = JSON.parse(await fs.readFile(backup, 'utf8')); } catch {}
@@ -210,11 +216,17 @@ function createStore(root, options = {}) {
       expired = records(older)
         .map(b => b?.file).filter(name => typeof name === 'string' &&
           /^[0-9a-f-]{36}\.[a-z0-9]+$/i.test(name) && !used.has(name.toLowerCase()));
-      await atomicWrite(backup, temp => fs.writeFile(temp, previous));
     }
+    if (previous !== null) await atomicWrite(backup, temp => fs.writeFile(temp, previous));
     await atomicWrite(file, temp => fs.writeFile(temp, next));
     // Keep at most one normal-sized manifest, never a large inline cover archive.
-    lastSave = base && next.length <= 4_000_000 ? { raw:next, state:packed } : null;
+    if (base && next.length <= 4_000_000) {
+      // Only save() supplies a base. It cannot change membership, filenames
+      // or the undo entry, but it can replace an existing cover.
+      lastSave = { raw:next, state:packed, sameAssets:
+        packed.books.every((book,i)=>book.coverKey === base.state.books[i].coverKey) &&
+        packed.undo?.book.coverKey === base.state.undo?.book.coverKey };
+    }
     for (const key of retiredCovers) await fs.rm(coverFile(key), { force:true }).catch(() => {});
     for (const name of expired) {
       await fs.rm(path.join(booksDir, name), { force: true }).catch(err => console.warn('Очистка старого файла', err));
@@ -507,7 +519,8 @@ function createStore(root, options = {}) {
     },
     addFiles, exportZip, inspectImportZip, importZip,
     async readBook(id) {
-      const book = (await read()).books.find(b => b.id === id);
+      const { state } = await readManifest(true);
+      const book = state.books.find(b => b.id === id);
       if (!book) throw new Error('Книга не найдена в библиотеке');
       const bytes = await fs.readFile(path.join(booksDir, book.file));
       if (book.sha256 && crypto.createHash('sha256').update(bytes).digest('hex') !== book.sha256) {

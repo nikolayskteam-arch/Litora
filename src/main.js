@@ -29,7 +29,7 @@ const state = {
   books: [], settings: {}, current: null, currentFormat: '',
   epub: null, rendition: null, pdf: null, pendingSelection: null, selectedColor: '#f3d77a',
   activePanel: 'toc', searchHits: [], searchIndex: -1, currentTocIndex: -1, currentTocStatus: 'idle', tocNavigationSequence: 0, pendingTocNavigation: null, saveTimer: null, saveMaxTimer: null, epubIndexReady: false, cbzObserver: null, cbzLoads: new Map(),
-  readingTimer: null, lastTick: Date.now(), isPageMode: false, currentLocation: null,
+  lastTick: null, isPageMode: false, currentLocation: null,
   pendingEpubSelection: null, openSequence: 0, searchSequence: 0, searchQuery: '', ready: false, initialized: false, generation: 0, objectUrls: [], pdfObserver: null, pdfPageStates: new Map(), epubNavigationQueue: createLatestTaskQueue(), epubRenditionReady: null, resolveEpubRenditionReady: null,
   autoScrollFrame: null, autoScrollActive: false, autoScrollGeneration: 0,
   progressSeekPointer: null, progressSeekValue: 0
@@ -594,19 +594,23 @@ function addEpubAnnotation(bm) {
     });
   } catch (err) { console.warn('EPUB annotation failed',err); }
 }
-function scrollRangeToCenter(range) {
-  const rect = range.getBoundingClientRect();
-  if (state.isPageMode) {
-    const reader = $('reader');
-    const readerRect = reader.getBoundingClientRect();
-    const left = reader.scrollLeft + rect.left - readerRect.left - Math.max(20, reader.clientWidth / 3);
-    reader.scrollTo({ left:Math.max(0,left), behavior:scrollBehavior() });
-  } else {
-    const viewport = $('reader-viewport');
-    const viewportRect = viewport.getBoundingClientRect();
-    const top = viewport.scrollTop + rect.top - viewportRect.top - Math.max(24, viewport.clientHeight / 3);
-    viewport.scrollTo({ top:Math.max(0,top), behavior:scrollBehavior() });
-  }
+function scrollToBookTarget(target, origin, align) {
+  const surface = getReaderScrollTarget();
+  const horizontal = state.isPageMode;
+  const edge = horizontal ? 'left' : 'top';
+  const start = horizontal ? surface.scrollLeft : surface.scrollTop;
+  const size = horizontal ? surface.clientWidth : surface.clientHeight;
+  const maximum = Math.max(0,(horizontal ? surface.scrollWidth : surface.scrollHeight) - size);
+  const inset = align === 'center' ? Math.max(horizontal ? 20 : 24,size/3) : 18;
+  const offset = target.getBoundingClientRect()[edge] - surface.getBoundingClientRect()[edge];
+  const position = Math.min(maximum,Math.max(0,start + offset - inset));
+  const distance = Math.abs(position - start);
+  // A repeated click or a destination clamped at the end of the book must
+  // neither add an empty step nor clear the Forward stack.
+  if (distance > .75) jumps.record(origin);
+  wheelMotion.reset();
+  const behavior = distance > 3 * size ? 'instant' : scrollBehavior();
+  surface.scrollTo({[edge]:position,behavior});
 }
 async function jumpToBookmark(id) {
   const origin = captureJump();
@@ -623,7 +627,7 @@ async function jumpToBookmark(id) {
         selection?.removeAllRanges();
         selection?.addRange(range);
       }
-      jumps.record(origin);
+      recordEpubJump(origin);
       addEpubAnnotation(bm);
     } catch { toast('Не удалось восстановить эту EPUB-закладку'); }
     return;
@@ -652,8 +656,7 @@ async function jumpToBookmark(id) {
     toast('Фрагмент не найден. Возможно, изменился файл книги.');
     return;
   }
-  jumps.record(origin);
-  scrollRangeToCenter(range);
+  scrollToBookTarget(range,origin,'center');
   window.getSelection()?.removeAllRanges();
   window.getSelection()?.addRange(range);
 }
@@ -1703,7 +1706,7 @@ async function openBook(id) {
     if (!record.status || record.status === 'unread') record.status = 'reading';
     state.ready = true;
     if (record.format === 'pdf') void indexPdf(sequence).catch(error => console.warn('PDF indexing',error));
-    state.lastTick = Date.now();
+    resetReadingClock();
     renderLibrary();
     if (record.format !== 'epub' && record.format !== 'cbz') restoreHtmlHighlights();
     updateHeader();
@@ -1773,11 +1776,16 @@ function saveProgress() {
   updateProgress();
   persistState();
 }
+function resetReadingClock(now = Date.now()) {
+  state.lastTick = document.hasFocus() && !document.hidden ? now : null;
+}
 function tickReadingTime(wasFocused = false) {
-  if (readingPaused() || $('stats-modal').open || !state.ready || !state.current || (!wasFocused && !document.hasFocus())) { state.lastTick = Date.now(); return; }
+  const start = state.lastTick;
   const now = Date.now();
-  const elapsed = recordReading(state.current,state.lastTick,now);
-  state.lastTick = now;
+  resetReadingClock(now);
+  if (start === null || (!wasFocused && state.lastTick === null) || readingPaused() ||
+      !state.ready || !state.current || document.querySelector('dialog[open]')) return;
+  const elapsed = recordReading(state.current,start,now);
   if (elapsed > 0) {
     updateProgress();
     persistState();
@@ -2405,7 +2413,20 @@ function captureJump() {
   const anchor = state.tracker.snapshot();
   const cfi = anchor?.cfi || state.currentLocation?.start?.cfi || state.current?.cfi;
   if (state.rendition && !cfi) return null;
-  return {anchor,cfi,top:target.scrollTop,left:target.scrollLeft};
+  const point = {anchor,cfi,top:target.scrollTop,left:target.scrollLeft};
+  if (state.isPageMode && !state.rendition) {
+    point.width = target.clientWidth;
+    point.height = target.clientHeight;
+    point.extent = target.scrollWidth;
+  }
+  return point;
+}
+function recordEpubJump(origin) {
+  if (!origin) return;
+  const before = origin.anchor;
+  const after = state.tracker?.snapshot();
+  if (before?.cfi && before.cfi === after?.cfi && Math.abs(before.offset - after.offset) < 1) return;
+  jumps.record(origin);
 }
 async function restoreJump(point) {
   const sequence = state.openSequence;
@@ -2416,9 +2437,13 @@ async function restoreJump(point) {
       const result = await displayEpubPosition(state.rendition,point.cfi,{align:'start'});
       if (result === undefined || sequence!==state.openSequence || readingPaused()) return false;
     }
-    const restored = state.tracker.restore(point.anchor);
-    if (!restored && !state.rendition) {
-      getReaderScrollTarget().scrollTo({top:point.top,left:point.left,behavior:'instant'});
+    const target = getReaderScrollTarget();
+    // CSS columns include a gap. Rounding the distance to a multiple of
+    // clientWidth drifts after a long jump, even when layout never changed.
+    const sameColumns = state.isPageMode && !state.rendition && point.width === target.clientWidth &&
+      point.height === target.clientHeight && point.extent === target.scrollWidth;
+    if (sameColumns || (!state.tracker.restore(point.anchor) && !state.rendition)) {
+      target.scrollTo({top:point.top,left:point.left,behavior:'instant'});
     }
     state.tracker.cancel();
     return true;
@@ -2510,7 +2535,7 @@ async function openTocItem(index, link = null) {
         const positioned = await displayEpubTocTarget(book, rendition, href, state.currentLocation?.start?.href || '', stillCurrent, Boolean(link));
         console.info('Litora: EPUB target display result', { index, positioned, stillCurrent: stillCurrent() });
         if (!positioned || !stillCurrent() || (!link && state.currentToc?.[index] !== item)) return;
-        jumps.record(origin);
+        recordEpubJump(origin);
         if (!link) selectChapter(index);
         console.info('Litora: TOC task completed', { index, href: item.href });
       });
@@ -2536,24 +2561,7 @@ async function openTocItem(index, link = null) {
       return;
     }
 
-    jumps.record(origin);
-    if (state.isPageMode) {
-      const reader = $('reader');
-      const targetRect = target.getBoundingClientRect();
-      const readerRect = reader.getBoundingClientRect();
-      const left = reader.scrollLeft + targetRect.left - readerRect.left - 18;
-      const distant = Math.abs(left - reader.scrollLeft) > 3 * reader.clientWidth;
-      reader.scrollTo({ left: Math.max(0, left), behavior: distant ? 'instant' : scrollBehavior() });
-    } else {
-      const viewport = $('reader-viewport');
-      const targetRect = target.getBoundingClientRect();
-      const viewportRect = viewport.getBoundingClientRect();
-      const top = viewport.scrollTop + targetRect.top - viewportRect.top - 18;
-      // A long animated jump would select every intervening chapter, and a
-      // window resize midway would keep one of those intermediate locations.
-      const distant = Math.abs(top - viewport.scrollTop) > 3 * viewport.clientHeight;
-      viewport.scrollTo({ top: Math.max(0, top), behavior: distant ? 'instant' : scrollBehavior() });
-    }
+    scrollToBookTarget(target,origin,'start');
     selectChapter(index);
     state.tracker?.capture();
   } catch (err) {
@@ -2688,7 +2696,7 @@ async function searchBook() {
         }
       }
     } else {
-      scrollRangeToCenter(hit);
+      scrollToBookTarget(hit,null,'center');
       window.getSelection()?.removeAllRanges();
       window.getSelection()?.addRange(hit);
     }
@@ -2747,6 +2755,7 @@ function updateRangeLabels() {
   $('setting-auto-scroll-speed-value').textContent = `${$('setting-auto-scroll-speed').value} px/с`;
 }
 async function exportBackup() {
+  tickReadingTime();
   try { await flushState(); const ok = await window.litora.exportBackup(); if (ok) toast('Резервная копия создана'); }
   catch (err) { toast(err.message || 'Не удалось экспортировать библиотеку'); }
 }
@@ -2754,6 +2763,7 @@ async function importBackup() {
   if (state.importing || state.mutating || state.enteringLibrary || $('delete-modal').open) return;
   state.importing = true;
   try {
+    tickReadingTime();
     await flushState();
     const data = await window.litora.importBackup();
     if (data) {
@@ -2968,7 +2978,7 @@ function switchView(view) {
     catalog.refresh();
     catalog.focus();
   } else {
-    state.lastTick = Date.now();
+    resetReadingClock();
     state.tracker?.cancel();
     renderLibrary();
     $('open-library').focus({preventScroll:true});
@@ -3150,7 +3160,7 @@ $('progress-track').addEventListener('pointermove', event => {
 $('progress-track').addEventListener('pointerup', event => finishProgressSeek(event));
 $('progress-track').addEventListener('pointercancel', event => finishProgressSeek(event, false));
 $('progress-track').addEventListener('keydown', event => {
-  if (!state.ready || !state.current) return;
+  if (!state.ready || !state.current || event.altKey || event.ctrlKey || event.metaKey) return;
   const current = Number(state.current.progress) || 0;
   const steps = { ArrowRight:.01, ArrowUp:.01, ArrowLeft:-.01, ArrowDown:-.01, PageDown:.1, PageUp:-.1 };
   if (Object.hasOwn(steps, event.key)) {
@@ -3182,7 +3192,14 @@ $('open-stats').addEventListener('click',()=>{
   stopAutoScroll();
   showStats($('stats-modal'),state.books);
 });
-$('stats-modal').addEventListener('close',()=>{ state.lastTick = Date.now(); });
+// Account for the last reading interval before a modal opens. The close
+// event is queued and can arrive after the next interaction, so use the
+// synchronous transition for both opening and resuming.
+document.addEventListener('beforetoggle',event=>{
+  if (!(event.target instanceof HTMLDialogElement)) return;
+  if (event.newState === 'open' && event.target !== $('stats-modal')) tickReadingTime();
+  else resetReadingClock();
+},true);
 $('show-data').addEventListener('click',()=>window.litora.showDataFolder().catch(err => toast(err.message)));
 let progressFrame = null;
 function updateHtmlScrollProgress() {
@@ -3200,10 +3217,13 @@ $('reader').addEventListener('click', event => {
   event.preventDefault();
   let id = a.getAttribute('href').slice(1);
   try { id = decodeURIComponent(id); } catch {}
-  const target = id && $('reader').querySelector('#' + CSS.escape(id));
+  const target = id && ($('reader').querySelector('#' + CSS.escape(id)) ||
+    $('reader').querySelector('a[name="' + CSS.escape(id) + '"]'));
   if (!target || !manualInput()) return;
-  jumps.record(captureJump());
+  const origin = captureJump();
   target.scrollIntoView({ block:'start', inline:'start', behavior:'instant' });
+  const surface = getReaderScrollTarget();
+  if (origin && (origin.top !== surface.scrollTop || origin.left !== surface.scrollLeft)) jumps.record(origin);
 });
 async function seekReaderToProgress(progress) {
   state.tracker?.cancel();
@@ -3548,10 +3568,11 @@ async function init() {
     const last = [...state.books].sort((a,b)=>(b.lastRead||0)-(a.lastRead||0))[0];
     if (last) await openBook(last.id);
     else { renderLibrary(); showWelcome(); }
-    state.lastTick = Date.now();
+    resetReadingClock();
     setInterval(tickReadingTime,30000);
-    window.addEventListener('blur', () => { tickReadingTime(true); state.lastTick = Date.now(); });
-    window.addEventListener('focus', () => { state.lastTick = Date.now(); });
+    window.addEventListener('blur', () => tickReadingTime(true));
+    window.addEventListener('focus', () => tickReadingTime());
+    document.addEventListener('visibilitychange', () => tickReadingTime(document.hidden));
   } catch (err) {
     console.error(err);
     toast('Не удалось загрузить библиотеку');
