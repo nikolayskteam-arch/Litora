@@ -353,10 +353,18 @@ function createStore(root, options = {}) {
     for (const mark of incoming.bookmarks || []) {
       if (!marks.has(mark.id)) marks.set(mark.id, mark);
     }
+    // Importing the same snapshot twice must not double the recorded time.
+    const readingDays = { ...local.readingDays };
+    const sum = days => Object.values(days || {}).reduce((a,b)=>a+b,0);
+    const undated = book => book.readingSeconds - sum(book.readingDays);
+    for (const [key,time] of Object.entries(incoming.readingDays || {})) {
+      readingDays[key] = Math.max(readingDays[key] || 0,time);
+    }
     return {
       ...local,
       bookmarks: [...marks.values()],
-      readingSeconds: Math.max(local.readingSeconds || 0, incoming.readingSeconds || 0)
+      readingDays,
+      readingSeconds: sum(readingDays) + Math.max(undated(local),undated(incoming))
     };
   }
 

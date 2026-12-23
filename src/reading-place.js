@@ -212,7 +212,16 @@ export function followReading({ state, target, reader, paused, select, findAncho
   state.rendition?.on('rendered',schedule);
   capture();
   schedule();
-  return {capture, cancel, destroy() {
+  function snapshot() {
+    try { return remember(state,surface().getBoundingClientRect(),visibleViews(state.rendition),markers); }
+    catch { return null; }
+  }
+  function restore(anchor) {
+    if (!anchor || controller.signal.aborted) return false;
+    try { return align(anchor,state,surface()); }
+    catch { return false; }
+  }
+  return {capture, cancel, snapshot, restore, destroy() {
     controller.abort();
     state.rendition?.off('relocated',schedule);
     state.rendition?.off('rendered',schedule);

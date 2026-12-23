@@ -60,7 +60,7 @@ export function mobiFixture(html, {locked=false, compressed=false, image=false}=
 async function makeBooks() {
   const paragraphs = Array.from({length:42},(_,i) =>
     '<p>Строка '+i+'. '+'Небольшой фрагмент для проверки переноса слов в окне. '.repeat(5)+'</p>').join('');
-  const body = '<h2 id="one">Первая</h2>'+paragraphs+'<h2 id="two">Вторая</h2><p id="marker">Маяк позиции</p>'+paragraphs;
+  const body = '<h2 id="one">Первая</h2><a href="#two">К примечанию</a>'+paragraphs+'<h2 id="two">Вторая</h2><p id="marker">Маяк позиции</p>'+paragraphs;
   const zip = new JSZip();
   zip.file('mimetype','application/epub+zip');
   zip.file('META-INF/container.xml','<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
@@ -113,6 +113,15 @@ export async function checkReadingPlace(browser) {
       if (format!=='mobi') await page.click('[data-book-id="place-'+format+'"]');
       await page.waitForFunction(title=>document.querySelector('#book-title').textContent===title,'Книга '+format.toUpperCase());
       await chapter('Первая');
+      assert.equal(await page.isDisabled('#jump-back'),true);
+      if (format==='epub') {
+        await page.frameLocator('#reader iframe').locator('a[href="#two"]').click();
+        await page.waitForSelector('#jump-back:enabled');
+        await chapter('Вторая');
+        await page.click('#jump-back');
+        await page.waitForSelector('#jump-forward:enabled');
+        await chapter('Первая');
+      }
       await offset('position');
       await chapter('Вторая');
       await page.waitForTimeout(300);
@@ -128,6 +137,23 @@ export async function checkReadingPlace(browser) {
       }
       await offset('back');
       await chapter('Первая');
+      const origin = await offset();
+      await page.click('[data-toc-index="1"]');
+      await page.waitForSelector('#jump-back:enabled');
+      await chapter('Вторая');
+      await page.waitForTimeout(500);
+      await page.keyboard.press('Alt+ArrowLeft');
+      await page.waitForSelector('#jump-forward:enabled');
+      await chapter('Первая');
+      const restored = await offset();
+      assert.ok(Math.abs(origin-restored)<3,format+' history '+origin+' -> '+restored);
+      await page.evaluate(()=>document.dispatchEvent(new MouseEvent('mouseup',{button:4,bubbles:true})));
+      await page.waitForSelector('#jump-back:enabled');
+      await chapter('Вторая');
+      await page.click('#jump-back');
+      await page.waitForSelector('#jump-forward:enabled');
+      await chapter('Первая');
+      console.log('PASS history',format,origin,restored);
       await page.click('[data-toc-index="1"]');
       await chapter('Вторая');
       if (format !== 'epub') {
@@ -152,6 +178,29 @@ export async function checkReadingPlace(browser) {
     await page.waitForTimeout(700);
     await chapter('Глава 2');
     console.log('PASS numbered TXT chapters');
+    await page.evaluate(()=>{
+      const RealDate = Date;
+      const simulated = RealDate.now()+35000;
+      window.Date = class extends RealDate {
+        constructor(...args) { super(...(args.length ? args : [Date.now()])); }
+        static now() { return simulated; }
+      };
+    });
+    await page.click('#open-stats');
+    await page.waitForSelector('#stats-modal[open]');
+    assert.match(await page.innerText('#stats-titles'),/txt/i);
+    assert.ok(await page.locator('#stats-days [data-level]').count()>0);
+    const total = await page.innerText('#stats-total');
+    await page.evaluate(()=>{
+      const now = Date.now();
+      Date.now = () => now+90000;
+    });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+    await page.click('#open-stats');
+    assert.equal(await page.innerText('#stats-total'),total);
+    await page.keyboard.press('Escape');
+    console.log('PASS reading calendar and pause');
     await page.click('[data-book-id="place-illustrated"]');
     await chapter('Рисунки');
     await page.waitForFunction(() => {

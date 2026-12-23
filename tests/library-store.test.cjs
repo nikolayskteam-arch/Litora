@@ -557,3 +557,21 @@ test('batch deduplication reuses restored books and keeps different formats sepa
   assert.equal(added[2].id,added[3].id);
   assert.equal((await store.snapshot()).books.length,2);
 });
+
+test('reading calendar survives saves and repeated ZIP merge without counting the same day twice',async t=>{
+  const { dir,store,add } = await library(t);
+  await add('days.txt');
+  const snapshot = await store.snapshot();
+  Object.assign(snapshot.books[0],{readingSeconds:240,readingDays:{'2026-12-01':90,'2026-12-03':50}});
+  await store.save(snapshot);
+  const zip = path.join(dir,'days.zip');
+  await store.exportZip(zip);
+  const local = await store.snapshot();
+  Object.assign(local.books[0],{readingSeconds:260,readingDays:{'2026-12-02':100,'2026-12-03':60}});
+  await store.save(local);
+  await store.importZip(zip);
+  await store.importZip(zip);
+  const [book] = (await store.snapshot()).books;
+  assert.deepEqual(book.readingDays,{'2026-12-01':90,'2026-12-02':100,'2026-12-03':60});
+  assert.equal(book.readingSeconds,350);
+});

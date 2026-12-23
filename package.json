@@ -1,6 +1,6 @@
 {
   "name": "litora-desktop",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "private": true,
   "description": "Litora — private portable desktop ebook library and reader",
   "main": "main.cjs",
@@ -41,7 +41,7 @@
     "productName": "Litora",
     "asar": true,
     "directories": {
-      "output": "release-1.13.0",
+      "output": "release-1.14.0",
       "buildResources": "assets"
     },
     "files": [

@@ -1,9 +1,12 @@
+import { createJumpHistory } from './jump-history.js';
+import { recordReading, showStats } from './reading-stats.js';
+import './reading-tools.css';
 import { followReading } from './reading-place.js';
 import { loadMobi } from './mobi.js';
 import { createSaveQueue } from './save-queue.js';
 import { createScrollMotion, handleWheel } from './scroll-motion.js';
 import { indexTextMatches, literalPattern, pagedMatches } from './search.js';
-import { resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, computeEpubSectionProgressTarget, createLatestTaskQueue, isEpubContinuousFlow, isEpubPaginatedFlow, isEpubTargetStartVisible } from './epub-navigation.js';
+import { resolveEpubLink, resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, computeEpubSectionProgressTarget, createLatestTaskQueue, isEpubContinuousFlow, isEpubPaginatedFlow, isEpubTargetStartVisible } from './epub-navigation.js';
 import { findAnchorMatch } from './text-anchor.js';
 import { getEpubRenderOptions } from './epub-render-options.js';
 import { attachEpubWheelForwarding, detachEpubWheelForwarding } from './epub-scroll.js';
@@ -272,6 +275,7 @@ function renderSidePanel() {
   $('book-status').value = book.status || 'unread';
 }
 function resetReader() {
+  jumps.clear();
   state.tracker?.destroy();
   state.tracker = null;
   $('current-chapter').hidden = true;
@@ -605,6 +609,7 @@ function scrollRangeToCenter(range) {
   }
 }
 async function jumpToBookmark(id) {
+  const origin = captureJump();
   state.tracker?.cancel();
   const bm = state.current?.bookmarks?.find(x => x.id === id);
   if (!bm) return;
@@ -618,6 +623,7 @@ async function jumpToBookmark(id) {
         selection?.removeAllRanges();
         selection?.addRange(range);
       }
+      jumps.record(origin);
       addEpubAnnotation(bm);
     } catch { toast('Не удалось восстановить эту EPUB-закладку'); }
     return;
@@ -646,6 +652,7 @@ async function jumpToBookmark(id) {
     toast('Фрагмент не найден. Возможно, изменился файл книги.');
     return;
   }
+  jumps.record(origin);
   scrollRangeToCenter(range);
   window.getSelection()?.removeAllRanges();
   window.getSelection()?.addRange(range);
@@ -1033,6 +1040,7 @@ async function openEpub(bytes, bookRecord, sequence) {
   const rendition = book.renderTo(host, getEpubRenderOptions(settings.readingMode));
   state.rendition = rendition;
   rendition.on('rendered', (_section, view) => {
+    if (sequence === state.openSequence) attachBookLinks(view,sequence);
     if (sequence === state.openSequence) attachEpubWheelForwarding(rendition, view,
       wheelSettings, event => sequence === state.openSequence && manualInput(event), wheelMotion);
   });
@@ -1766,12 +1774,11 @@ function saveProgress() {
   persistState();
 }
 function tickReadingTime(wasFocused = false) {
-  if (readingPaused() || !state.ready || !state.current || (!wasFocused && !document.hasFocus())) { state.lastTick = Date.now(); return; }
+  if (readingPaused() || $('stats-modal').open || !state.ready || !state.current || (!wasFocused && !document.hasFocus())) { state.lastTick = Date.now(); return; }
   const now = Date.now();
-  const elapsed = Math.min(60,Math.floor((now-state.lastTick)/1000));
+  const elapsed = recordReading(state.current,state.lastTick,now);
   state.lastTick = now;
   if (elapsed > 0) {
-    state.current.readingSeconds = (state.current.readingSeconds || 0) + elapsed;
     updateProgress();
     persistState();
   }
@@ -2127,11 +2134,11 @@ async function scrollEpubRange(manager, view, range, margin = 18, isCurrent = ()
   return container.scrollTop;
 }
 
-async function displayEpubTocTarget(book, rendition, href, currentHref = '', isCurrent = () => true) {
+async function displayEpubTocTarget(book, rendition, href, currentHref = '', isCurrent = () => true, canonical = false) {
   const rawHref = String(href || '').trim();
   if (!rawHref) throw new Error('В записи оглавления отсутствует ссылка');
 
-  const resolved = resolveEpubTocTarget(book, rawHref, currentHref);
+  const resolved = canonical ? rawHref : resolveEpubTocTarget(book, rawHref, currentHref);
   if (!resolved) throw new Error('В оглавлении указана неизвестная глава');
   if (/^epubcfi\(/i.test(resolved)) {
     await displayEpub(rendition, resolved);
@@ -2392,9 +2399,71 @@ async function scrollEpubAnchor(manager, view, anchor, isCurrent = () => true) {
   return isCurrent() ? container.scrollTop : false;
 }
 
-async function openTocItem(index) {
+function captureJump() {
+  if (!state.ready || readingPaused() || !state.tracker) return null;
+  const target = getReaderScrollTarget();
+  const anchor = state.tracker.snapshot();
+  const cfi = anchor?.cfi || state.currentLocation?.start?.cfi || state.current?.cfi;
+  if (state.rendition && !cfi) return null;
+  return {anchor,cfi,top:target.scrollTop,left:target.scrollLeft};
+}
+async function restoreJump(point) {
+  const sequence = state.openSequence;
+  if (!manualInput()) return false;
+  state.pdfJump = null;
+  try {
+    if (state.rendition) {
+      const result = await displayEpubPosition(state.rendition,point.cfi,{align:'start'});
+      if (result === undefined || sequence!==state.openSequence || readingPaused()) return false;
+    }
+    const restored = state.tracker.restore(point.anchor);
+    if (!restored && !state.rendition) {
+      getReaderScrollTarget().scrollTo({top:point.top,left:point.left,behavior:'instant'});
+    }
+    state.tracker.cancel();
+    return true;
+  } catch {
+    if (sequence===state.openSequence) toast('Не удалось вернуться к этому месту');
+    return false;
+  }
+}
+const jumps = createJumpHistory(captureJump,restoreJump,(back,forward)=>{
+  $('jump-back').disabled = !back;
+  $('jump-forward').disabled = !forward;
+});
+$('jump-back').onclick = () => jumps.go();
+$('jump-forward').onclick = () => jumps.go(true);
+function historyMouse(event) {
+  if (![3,4].includes(event.button) || !state.ready || readingPaused() || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  if (event.type === 'mouseup') void jumps.go(event.button===4);
+}
+function listenHistoryMouse(doc) {
+  for (const type of ['mousedown','mouseup','auxclick']) doc.addEventListener(type,historyMouse,true);
+}
+listenHistoryMouse(document);
+
+function attachBookLinks(view,sequence) {
+  const doc = view.contents?.document;
+  if (!doc) return;
+  listenHistoryMouse(doc);
+  // Handle spine links before epub.js can also navigate via its onclick.
+  doc.addEventListener('click', event => {
+    if (sequence!==state.openSequence || !state.ready || readingPaused()) return;
+    const href = event.target.closest?.('a[href]')?.getAttribute('href');
+    if (!href) return;
+    const target = resolveEpubLink(state.epub,view.section,href);
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void openTocItem(null,target);
+  },true);
+}
+
+async function openTocItem(index, link = null) {
+  const origin = captureJump();
   state.tracker?.cancel();
-  const item = state.currentToc?.[index];
+  const item = link ? {href:link} : state.currentToc?.[index];
   if (!item) return;
   stopAutoScroll();
   console.info('Litora: TOC click received', {
@@ -2438,10 +2507,11 @@ async function openTocItem(index) {
         const href = String(item.href || '').trim();
         if (!href) throw new Error(`В записи оглавления нет ссылки: ${item.label || index + 1}`);
         const stillCurrent = () => isCurrent() && rendition === state.rendition && book === state.epub;
-        const positioned = await displayEpubTocTarget(book, rendition, href, state.currentLocation?.start?.href || '', stillCurrent);
+        const positioned = await displayEpubTocTarget(book, rendition, href, state.currentLocation?.start?.href || '', stillCurrent, Boolean(link));
         console.info('Litora: EPUB target display result', { index, positioned, stillCurrent: stillCurrent() });
-        if (!positioned || !stillCurrent() || state.currentToc?.[index] !== item) return;
-        selectChapter(index);
+        if (!positioned || !stillCurrent() || (!link && state.currentToc?.[index] !== item)) return;
+        jumps.record(origin);
+        if (!link) selectChapter(index);
         console.info('Litora: TOC task completed', { index, href: item.href });
       });
       await task;
@@ -2466,6 +2536,7 @@ async function openTocItem(index) {
       return;
     }
 
+    jumps.record(origin);
     if (state.isPageMode) {
       const reader = $('reader');
       const targetRect = target.getBoundingClientRect();
@@ -2493,7 +2564,7 @@ async function openTocItem(index) {
   } finally {
     if (tocNavigationId !== null && state.pendingTocNavigation?.id === tocNavigationId) {
       state.pendingTocNavigation = null;
-      state.tracker?.capture();
+      state.tracker?.cancel();
     }
   }
 }
@@ -3106,6 +3177,12 @@ $('book-search').addEventListener('input',resetSearch);
 $('search-next').addEventListener('click',searchBook);
 $('export-backup').addEventListener('click',exportBackup);
 $('import-backup').addEventListener('click',importBackup);
+$('open-stats').addEventListener('click',()=>{
+  tickReadingTime();
+  stopAutoScroll();
+  showStats($('stats-modal'),state.books);
+});
+$('stats-modal').addEventListener('close',()=>{ state.lastTick = Date.now(); });
 $('show-data').addEventListener('click',()=>window.litora.showDataFolder().catch(err => toast(err.message)));
 let progressFrame = null;
 function updateHtmlScrollProgress() {
@@ -3124,7 +3201,9 @@ $('reader').addEventListener('click', event => {
   let id = a.getAttribute('href').slice(1);
   try { id = decodeURIComponent(id); } catch {}
   const target = id && $('reader').querySelector('#' + CSS.escape(id));
-  target?.scrollIntoView?.({ block:'start', inline:'start' });
+  if (!target || !manualInput()) return;
+  jumps.record(captureJump());
+  target.scrollIntoView({ block:'start', inline:'start', behavior:'instant' });
 });
 async function seekReaderToProgress(progress) {
   state.tracker?.cancel();
@@ -3395,6 +3474,13 @@ function handleReaderKey(event) {
     return;
   }
   const target = event.target;
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+      ['ArrowLeft','ArrowRight'].includes(event.key) && state.ready &&
+      !target?.closest?.('input,textarea,select,[contenteditable=true]')) {
+    event.preventDefault();
+    if (!event.repeat) void jumps.go(event.key==='ArrowRight');
+    return;
+  }
   const typing = target instanceof HTMLElement && target.isContentEditable;
   const nativeControl = target instanceof Element && target.closest(
     'button,a,input,textarea,select,summary,[role="button"],[role="link"],[role="menuitem"],[role="slider"]'

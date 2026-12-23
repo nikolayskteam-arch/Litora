@@ -55,12 +55,20 @@
         <button class="quiet-button" id="import-backup"><span>↧</span> Импорт библиотеки</button>
       </div>
       <div class="sidebar-foot">
+        <button id="open-stats" aria-haspopup="dialog">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14V9M8 14V2M14 14V6" stroke="currentColor" stroke-width="2.5"/></svg>
+          Статистика чтения
+        </button>
         <button class="icon-button" id="show-data" title="Папка с данными">⌁</button>
       </div>
     </aside>
 
     <main class="main-area" id="reader-view">
       <header class="topbar">
+        <nav class="jump-history" aria-label="История переходов">
+          <button id="jump-back" title="Назад (Alt + ←)" aria-label="Назад по истории" disabled>←</button>
+          <button id="jump-forward" title="Вперёд (Alt + →)" aria-label="Вперёд по истории" disabled>→</button>
+        </nav>
         <div class="book-heading">
           <div class="crumb" id="book-author">ТВОЯ ЛИЧНАЯ БИБЛИОТЕКА</div>
           <div class="book-title" id="book-title">Добро пожаловать в Litora</div>
@@ -102,7 +110,7 @@
       </section>
 
       <footer class="reader-footer">
-        <div class="footer-left"><span class="footer-format" id="footer-format">LITORA 1.13.0</span><span id="current-chapter" hidden></span><span id="footer-status">Готова к чтению</span></div>
+        <div class="footer-left"><span class="footer-format" id="footer-format">LITORA 1.14.0</span><span id="current-chapter" hidden></span><span id="footer-status">Готова к чтению</span></div>
         <div class="progress-group">
           <span id="progress-label">0%</span>
           <div class="progress-track" id="progress-track" role="slider" tabindex="-1" aria-label="Позиция в книге" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="0%" aria-disabled="true"><div class="progress-value" id="progress-value"></div></div>
@@ -214,11 +222,44 @@
     </form>
   </dialog>
 
+  <dialog class="modal" id="stats-modal" aria-labelledby="stats-title">
+    <form method="dialog">
+      <div class="modal-head">
+        <div><div class="modal-kicker">МОЯ БИБЛИОТЕКА</div><h2 id="stats-title">Статистика чтения</h2></div>
+        <button class="modal-x" aria-label="Закрыть" autofocus>×</button>
+      </div>
+      <div class="stats-totals">
+        <div>За всё время<strong id="stats-total"></strong></div>
+        <div>Прочитано книг<strong id="stats-finished"></strong></div>
+        <div>Рекорд за день<strong id="stats-record"></strong><small id="stats-date"></small></div>
+      </div>
+      <div class="stats-layout">
+        <section>
+          <div class="stats-nav">
+            <button type="button" id="stats-prev" aria-label="Предыдущий месяц">‹</button>
+            <b id="stats-month" aria-live="polite"></b>
+            <button type="button" id="stats-next" aria-label="Следующий месяц">›</button>
+            <button type="button" id="stats-today">Сегодня</button>
+          </div>
+          <div class="stats-grid" aria-hidden="true"><span>Пн</span><span>Вт</span><span>Ср</span><span>Чт</span><span>Пт</span><span>Сб</span><span>Вс</span></div>
+          <div class="stats-grid" id="stats-days"></div>
+          <div class="stats-caption"><span id="stats-active"></span><b id="stats-sum"></b></div>
+        </section>
+        <section>
+          <h3 id="stats-day" aria-live="polite"></h3>
+          <ul id="stats-titles"></ul>
+          <h3>Любимые авторы за всё время</h3>
+          <ul id="stats-authors"></ul>
+        </section>
+      </div>
+      <div class="stats-note">Учитываются книги в библиотеке. Время до версии 1.14 входит в общий итог без разбивки по дням.</div>
+    </form>
+  </dialog>
   <dialog class="modal" id="about-modal">
     <form method="dialog">
-      <div class="modal-head"><div><div class="modal-kicker">PERSONAL LIBRARY & READING STUDIO</div><h2>Litora 1.13.0</h2></div><button class="modal-x" value="close">×</button></div>
+      <div class="modal-head"><div><div class="modal-kicker">PERSONAL LIBRARY & READING STUDIO</div><h2>Litora 1.14.0</h2></div><button class="modal-x" value="close">×</button></div>
       <p class="about-copy">Твоя библиотека. Твои правила чтения. Litora хранит книги, прогресс, закладки и заметки, чтобы ты мог продолжать чтение с того места, где остановился.</p>
-      <div class="about-meta"><span>Версия <b id="about-version">1.13.0</b></span></div>
+      <div class="about-meta"><span>Версия <b id="about-version">1.14.0</b></span></div>
       <div class="modal-actions"><button class="primary-button" value="close">Понятно</button></div>
     </form>
   </dialog>
