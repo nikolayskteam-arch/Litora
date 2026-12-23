@@ -1,0 +1,74 @@
+name: Publish Litora 1.14.0 from Windows build 113
+on:
+  push:
+    branches: ['release/publish-1.14.0-build113']
+    paths: ['.github/workflows/publish-build113.yml']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'nikolayskteam-arch/Litora'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: '398d597e062788e92d872f2b489bdfb926180b73'
+      RUN_ID: '51228582136'
+      ARTIFACT_ID: '17618383974'
+      ZIP_SHA256: '5aa0c2d29c887e9f8b47b6bd134dac5102365ec5a6de257fb3cdffcdc5fb645b'
+      EXE: 'Litora-1.14.0-x64-Portable.exe'
+      TAG: v1.14.0
+    steps:
+      - name: Verify the main commit, successful Windows build and artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$TARGET" '
+            .head_sha == $sha and .head_branch == "main" and .event == "push" and
+            .run_number == 113 and .conclusion == "success" and .path == ".github/workflows/build-windows.yml"'
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID" | jq -e --arg sha "$TARGET" --arg digest "sha256:$ZIP_SHA256" --arg id "$RUN_ID" '
+            .workflow_run.head_sha == $sha and (.workflow_run.id | tostring) == $id and
+            .name == "Litora-1.14.0-Portable-Windows-x64" and .expired == false and .digest == $digest'
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > build.zip
+          echo "$ZIP_SHA256  build.zip" | sha256sum --check
+          test "$(unzip -Z1 build.zip)" = "$EXE"
+          unzip -p build.zip "$EXE" > "$EXE"
+          test "$(head -c 2 "$EXE")" = MZ
+          sha256sum "$EXE" | tee SHA256SUMS.txt
+
+      - name: Publish the portable EXE and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > notes.md <<'END'
+          **[Скачать Litora 1.14.0 для Windows x64](https://github.com/nikolayskteam-arch/Litora/releases/download/v1.14.0/Litora-1.14.0-x64-Portable.exe)**
+
+          Сохраните `Litora-1.14.0-x64-Portable.exe` в отдельную папку и запустите. Установка не требуется. У файла нет цифровой подписи.
+
+          Перед обновлением сделайте ZIP-копию библиотеки. Если переносите программу, скопируйте вместе с ней папку `LitoraData` целиком.
+
+          ### Что изменилось с версии 1.12.1
+
+          - Теперь можно читать MOBI без DRM. При изменении размера окна Litora сохраняет место в тексте и показывает текущую главу.
+          - После перехода по ссылке, закладке или оглавлению нажмите **Alt + ←**, чтобы вернуться к прежней строке. **Alt + →** ведёт вперёд.
+          - Календарь показывает время чтения по книгам и дням. Статистика хранится на компьютере и переносится с резервной копией.
+          - Ускорены поиск в больших книгах, работа с библиотекой и переключение месяцев. Исправлены возврат в режиме страниц и учёт времени при паузах и экспорте.
+
+          [Все изменения](https://github.com/nikolayskteam-arch/Litora/blob/v1.14.0/CHANGELOG.md) · [Сборка и проверки Windows №113](https://github.com/nikolayskteam-arch/Litora/actions/runs/51228582136)
+
+          Контрольная сумма EXE находится в `SHA256SUMS.txt`.
+          END
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$TARGET"
+          gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" | jq -e --arg tag "refs/tags/$TAG" 'all(.[]; .ref != $tag)'
+          gh release create "$TAG" "$EXE" SHA256SUMS.txt --target "$TARGET" --title 'Litora 1.14.0' --notes-file notes.md --latest
+          gh release download "$TAG" -p "$EXE" -p SHA256SUMS.txt --dir published
+          cd published
+          cmp SHA256SUMS.txt ../SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
