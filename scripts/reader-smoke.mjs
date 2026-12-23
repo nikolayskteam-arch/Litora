@@ -1,3 +1,4 @@
+import { checkReadingPlace } from './reading-place-smoke.mjs';
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import JSZip from 'jszip';
@@ -690,4 +691,5 @@ try {
   assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
   console.log('PASS bad EPUB recovery, final save and offline operation');
+  await checkReadingPlace(browser);
 } finally { await browser.close(); }

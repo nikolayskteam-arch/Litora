@@ -1,0 +1,36 @@
+.jump-history { display:flex; gap:2px }
+.jump-history:has(button:disabled + button:disabled) { display:none }
+.jump-history button, #open-stats, .stats-nav button, .stats-grid button {
+  background:none; color:var(--text); border:1px solid transparent; border-radius:7px;
+}
+.jump-history button { width:27px; height:32px; padding:0; font-size:18px }
+#open-stats { display:flex; align-items:center; gap:10px; margin-right:auto; font-size:12px; height:30px }
+#open-stats svg, .stats-caption b { color:var(--gold) }
+#stats-modal { width:min(740px,96vw); max-height:94vh; overflow:auto; font-variant-numeric:tabular-nums }
+.stats-totals, .stats-layout { display:grid; gap:12px }
+.stats-totals { grid-template-columns:repeat(3,1fr) }
+.stats-totals div { background:var(--panel-2); border-radius:10px; padding:11px 15px; color:var(--muted); font-size:12px }
+.stats-totals strong { display:block; font-size:21px; font-weight:600; color:var(--gold-strong) }
+.stats-layout { grid-template-columns:1.15fr 1fr; gap:26px; margin:23px 0 15px }
+.stats-layout section { min-width:0 }
+.stats-caption,.stats-nav,#stats-modal li { display:flex; align-items:center; justify-content:space-between; gap:9px }
+.stats-nav b { text-transform:capitalize; text-align:center; flex:1 }
+.stats-nav button { font-size:19px; line-height:1; height:30px; min-width:30px; border-color:var(--line) }
+#stats-today { font-size:12px; color:var(--gold); padding:0 10px }
+.stats-grid { display:grid; grid-template-columns:repeat(7,1fr); gap:5px; text-align:center; margin-top:9px; color:var(--muted); font-size:11px }
+.stats-grid button { height:32px; background:var(--panel-2); font-size:13px }
+.stats-grid [aria-current] { text-decoration:underline; text-underline-offset:3px }
+.stats-grid [data-level] { background:color-mix(in srgb,var(--gold) var(--heat,18%),var(--panel)); font-weight:600 }
+.stats-grid [data-level="2"] { --heat:34% }
+.stats-grid [data-level="3"] { --heat:68%; color:var(--bg) }
+.stats-grid [data-level="4"] { --heat:100%; color:var(--bg) }
+.stats-grid [aria-pressed=true] { outline:2px solid var(--gold-strong); outline-offset:1px }
+.jump-history button:enabled:hover, #open-stats:hover, #stats-modal button:enabled:hover { border-color:var(--gold) }
+.stats-caption { margin-top:14px; font-size:12px }
+#stats-modal h3 { margin:5px 0 9px; font-size:13px }
+#stats-modal ul { list-style:none; color:var(--muted); margin:0 0 18px; padding:0; max-height:128px; overflow:auto }
+#stats-modal li { padding:7px 0; border-top:1px solid var(--line); font-size:12px }
+#stats-modal li b { white-space:nowrap; color:var(--text); font-weight:500 }
+#stats-modal li span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.stats-note { font-size:11px; color:var(--muted); border-top:1px solid var(--line); padding-top:12px }
+@media(max-width:680px) { .stats-layout { grid-template-columns:1fr } }

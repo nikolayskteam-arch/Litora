@@ -1,27 +1,25 @@
+import { createJumpHistory } from './jump-history.js';
+import { recordReading, showStats } from './reading-stats.js';
+import './reading-tools.css';
+import { followReading } from './reading-place.js';
+import { loadMobi } from './mobi.js';
 import { createSaveQueue } from './save-queue.js';
 import { createScrollMotion, handleWheel } from './scroll-motion.js';
-import { findTextRanges } from './search.js';
-import ePub from 'epubjs';
-import { resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, computeEpubSectionProgressTarget, createLatestTaskQueue, isEpubContinuousFlow, isEpubPaginatedFlow, isEpubTargetStartVisible } from './epub-navigation.js';
+import { indexTextMatches, literalPattern, pagedMatches } from './search.js';
+import { resolveEpubLink, resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, computeEpubSectionProgressTarget, createLatestTaskQueue, isEpubContinuousFlow, isEpubPaginatedFlow, isEpubTargetStartVisible } from './epub-navigation.js';
 import { findAnchorMatch } from './text-anchor.js';
 import { getEpubRenderOptions } from './epub-render-options.js';
 import { attachEpubWheelForwarding, detachEpubWheelForwarding } from './epub-scroll.js';
 import { getEpubProgress } from './epub-progress.js';
 import { decodeRtfSource } from './rtf-bytes.js';
 import { rtfToText } from './rtf.js';
-import { decodeTextBytes } from './text-decoding.js';
-import JSZip from 'jszip';
+import { bookBuffer, decodeTextBytes } from './text-decoding.js';
 import DOMPurify from 'dompurify';
-import { marked } from 'marked';
-import mammoth from 'mammoth/mammoth.browser';
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.mjs?url';
 import { createSidebar } from './sidebar.js';
 import { createLibraryView } from './library-ui.js';
 import './style.css';
 import './library.css';
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const controls = new Map([...document.querySelectorAll('[id]')].map(el => [el.id, el]));
 const $ = id => controls.get(id) || controls.get('side-panel').querySelector('#' + CSS.escape(id));
@@ -31,7 +29,7 @@ const state = {
   books: [], settings: {}, current: null, currentFormat: '',
   epub: null, rendition: null, pdf: null, pendingSelection: null, selectedColor: '#f3d77a',
   activePanel: 'toc', searchHits: [], searchIndex: -1, currentTocIndex: -1, currentTocStatus: 'idle', tocNavigationSequence: 0, pendingTocNavigation: null, saveTimer: null, saveMaxTimer: null, epubIndexReady: false, cbzObserver: null, cbzLoads: new Map(),
-  readingTimer: null, lastTick: Date.now(), isPageMode: false, currentLocation: null,
+  lastTick: null, isPageMode: false, currentLocation: null,
   pendingEpubSelection: null, openSequence: 0, searchSequence: 0, searchQuery: '', ready: false, initialized: false, generation: 0, objectUrls: [], pdfObserver: null, pdfPageStates: new Map(), epubNavigationQueue: createLatestTaskQueue(), epubRenditionReady: null, resolveEpubRenditionReady: null,
   autoScrollFrame: null, autoScrollActive: false, autoScrollGeneration: 0,
   progressSeekPointer: null, progressSeekValue: 0
@@ -137,7 +135,7 @@ function updateHeader() {
   const book = state.current;
   $('book-title').textContent = book ? (book.title || book.name) : 'Добро пожаловать в Litora';
   $('book-author').textContent = book ? (book.author || formatLabel(book.format)) : 'ТВОЯ ЛИЧНАЯ БИБЛИОТЕКА';
-  $('footer-format').textContent = book ? formatLabel(book.format) : 'LITORA 1.12.1';
+  $('footer-format').textContent = book ? formatLabel(book.format) : 'LITORA ' + $('about-version').textContent;
   $('book-search').disabled = !state.ready || !book || book.format === 'cbz';
   $('search-next').disabled = $('book-search').disabled;
   $('font-down').disabled = $('font-up').disabled = !book || ['pdf','cbz'].includes(book.format);
@@ -193,6 +191,30 @@ function updateAutoScrollButton() {
   button.setAttribute('aria-pressed', String(active));
   button.classList.toggle('active', active);
 }
+function selectChapter(index, force = false) {
+  const item = state.currentToc?.[index];
+  if (!item || (!force && index === state.currentTocIndex)) return;
+  const previousIndex = state.currentTocIndex;
+  state.currentTocIndex = index;
+  const chapter = $('current-chapter');
+  chapter.hidden = state.currentToc.length < 2 && !item.element && !item.href;
+  chapter.textContent = chapter.title = item.label.trim();
+  if (state.activePanel !== 'toc') return;
+  const panel = $('side-panel');
+  const previous = panel.children[previousIndex];
+  const next = panel.children[index];
+  if (next?.dataset.tocIndex !== String(index)) return;
+  if (previous !== next) {
+    previous?.classList.remove('active');
+    previous?.removeAttribute('aria-current');
+    next.classList.add('active');
+  }
+  next.setAttribute('aria-current','location');
+  const box = panel.getBoundingClientRect(), row = next.getBoundingClientRect();
+  if (row.top < box.top || row.bottom > box.bottom) {
+    panel.scrollTop += row.top - box.top - (box.height - row.height)/2;
+  }
+}
 function setActivePanel(panel) {
   state.activePanel = panel;
   document.querySelectorAll('.side-tab').forEach(b => b.classList.toggle('active', b.dataset.panel === panel));
@@ -216,6 +238,7 @@ function renderSidePanel() {
       return;
     }
     el.innerHTML = toc.map((item,i) => `<button type="button" class="toc-item ${state.currentTocIndex === i ? 'active' : ''}" data-toc-index="${i}"><span class="toc-index">${String(i+1).padStart(2,'0')}</span><span class="toc-title">${escapeHtml(item.label)}</span></button>`).join('');
+    selectChapter(state.currentTocIndex,true);
     return;
   }
   if (state.activePanel === 'bookmarks') {
@@ -252,6 +275,13 @@ function renderSidePanel() {
   $('book-status').value = book.status || 'unread';
 }
 function resetReader() {
+  jumps.clear();
+  state.tracker?.destroy();
+  state.tracker = null;
+  $('current-chapter').hidden = true;
+  $('current-chapter').textContent = $('current-chapter').title = '';
+  state.mobiController?.abort();
+  state.mobiController = null;
   stopAutoScroll();
   state.epubNavigationQueue?.invalidate?.();
   state.epubNavigationQueue = createLatestTaskQueue();
@@ -261,7 +291,7 @@ function resetReader() {
   state.searchSequence++;
   state.searchQuery = '';
   state.epubTextCache = new Map();
-  state.pdfSearchPage = null;
+  state.pdfSearchPage = state.pdfJump = null;
   $('book-search').value = '';
   state.pdfResize?.disconnect();
   state.pdfResize = null;
@@ -278,6 +308,7 @@ function resetReader() {
   state.epubRenditionReady = null;
   state.currentLocation = null;
   state.searchHits = [];
+  state.searchPage = null;
   state.searchIndex = -1;
   if (state.epub) {
     const previous = state.epub;
@@ -300,6 +331,7 @@ function resetReader() {
   if (state.pdfLoading) void state.pdfLoading.destroy().catch(console.warn);
   state.pdfLoading = null;
   state.pdf = null;
+  textIndexes.delete($('reader'));
   $('reader').innerHTML = '';
   $('reader').classList.remove('hidden','page-mode');
   $('welcome-screen').classList.add('hidden');
@@ -335,18 +367,24 @@ function highlightRange(range, color) {
   const map = {'#f3d77a':'yellow','#a8d7b4':'green','#a9c8f4':'blue','#e8b3c5':'pink','#c5b2ed':'purple'};
   const key = `litora-${map[color] || 'yellow'}`;
   const old = CSS.highlights.get(key);
-  const ranges = old ? [...old, range] : [range];
-  CSS.highlights.set(key, new Highlight(...ranges));
+  if (old) old.add(range);
+  else CSS.highlights.set(key, new Highlight(range));
 }
 const BLOCK_TEXT_TAGS = new Set([
   'ADDRESS','ARTICLE','ASIDE','BLOCKQUOTE','DD','DIV','DL','DT','FIELDSET','FIGCAPTION',
   'FIGURE','FOOTER','FORM','H1','H2','H3','H4','H5','H6','HEADER','LI','MAIN','OL',
   'P','PRE','SECTION','TABLE','TBODY','TD','TFOOT','TH','THEAD','TR','UL'
 ]);
+// The text of ordinary books is immutable until resetReader. PDF layers
+// have shorter lifetimes and must drop their index on eviction.
+const textIndexes = new WeakMap();
 function textIndex(root) {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const cacheable = !state.pdf || root.classList.contains('pdf-page');
+  if (cacheable && textIndexes.has(root)) return textIndexes.get(root);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   const segments = [];
-  let value = '', previous = null, previousBlock = null, node;
+  let value = '', previousBlock = null, node, separator = false;
+  const byNode = new Map();
   const blockFor = textNode => {
     let element = textNode.parentElement;
     while (element && element !== root) {
@@ -356,50 +394,44 @@ function textIndex(root) {
     return root;
   };
   while ((node = walker.nextNode())) {
-    const text = node.nodeValue || '';
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.tagName === 'BR' || BLOCK_TEXT_TAGS.has(node.tagName)) separator = true;
+      continue;
+    }
+    const text = node.data;
     if (!text) continue;
     const block = blockFor(node);
-    if (previous) {
-      let separator = block !== previousBlock;
-      if (!separator) {
-        try {
-          const gap = document.createRange();
-          gap.setStart(previous, previous.nodeValue.length);
-          gap.setEnd(node, 0);
-          const fragment = gap.cloneContents();
-          separator = Boolean(fragment.querySelector?.('br') ||
-            fragment.querySelector?.('p,h1,h2,h3,h4,h5,h6,div,li,section,blockquote'));
-        } catch {}
-      }
-      if (separator && value && !/\s$/.test(value) && !/^\s/.test(text)) value += '\n';
-    }
+    if ((separator || block !== previousBlock) && value && !/\s$/.test(value) && !/^\s/.test(text)) value += '\n';
     const start = value.length;
     value += text;
-    segments.push({ node, start, end:value.length });
-    previous = node;
+    const segment = { node, start, end:value.length };
+    segments.push(segment);
+    byNode.set(node, segment);
     previousBlock = block;
+    separator = false;
   }
-  return { text:value, segments };
+  const index = { text:value, segments, byNode };
+  if (cacheable) textIndexes.set(root, index);
+  return index;
 }
 function textOffset(root, targetNode, offset, index = textIndex(root)) {
-  const segment = index.segments.find(item => item.node === targetNode);
+  const segment = index.byNode.get(targetNode);
   return segment ? segment.start + Math.max(0, Math.min(segment.end - segment.start, offset)) : null;
 }
-function flattenedText(root) { return textIndex(root).text; }
 
 function rangeFromOffsets(root, start, end, index = textIndex(root)) {
   const locate = (offset, preferPrevious) => {
-    for (const segment of index.segments) {
-      if (offset >= segment.start && offset <= segment.end) {
-        return { node:segment.node, offset:Math.max(0, Math.min(segment.end - segment.start, offset - segment.start)) };
-      }
+    const { segments } = index;
+    let lo = 0, hi = segments.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (segments[mid].end < offset || (!preferPrevious && segments[mid].end === offset)) lo = mid + 1;
+      else hi = mid;
     }
-    const previous = [...index.segments].reverse().find(segment => segment.end <= offset);
-    const next = index.segments.find(segment => segment.start >= offset);
-    if (preferPrevious && previous) return { node:previous.node, offset:previous.end - previous.start };
-    if (next) return { node:next.node, offset:0 };
-    if (previous) return { node:previous.node, offset:previous.end - previous.start };
-    return null;
+    if (preferPrevious && lo > 0 && segments[lo]?.start > offset) lo--;
+    const segment = segments[lo] || segments.at(-1);
+    if (!segment) return null;
+    return { node:segment.node, offset:Math.max(0, Math.min(segment.end - segment.start, offset - segment.start)) };
   };
   const first = locate(start, false), last = locate(end, true);
   if (!first || !last) return null;
@@ -562,21 +594,27 @@ function addEpubAnnotation(bm) {
     });
   } catch (err) { console.warn('EPUB annotation failed',err); }
 }
-function scrollRangeToCenter(range) {
-  const rect = range.getBoundingClientRect();
-  if (state.isPageMode) {
-    const reader = $('reader');
-    const readerRect = reader.getBoundingClientRect();
-    const left = reader.scrollLeft + rect.left - readerRect.left - Math.max(20, reader.clientWidth / 3);
-    reader.scrollTo({ left:Math.max(0,left), behavior:scrollBehavior() });
-  } else {
-    const viewport = $('reader-viewport');
-    const viewportRect = viewport.getBoundingClientRect();
-    const top = viewport.scrollTop + rect.top - viewportRect.top - Math.max(24, viewport.clientHeight / 3);
-    viewport.scrollTo({ top:Math.max(0,top), behavior:scrollBehavior() });
-  }
+function scrollToBookTarget(target, origin, align) {
+  const surface = getReaderScrollTarget();
+  const horizontal = state.isPageMode;
+  const edge = horizontal ? 'left' : 'top';
+  const start = horizontal ? surface.scrollLeft : surface.scrollTop;
+  const size = horizontal ? surface.clientWidth : surface.clientHeight;
+  const maximum = Math.max(0,(horizontal ? surface.scrollWidth : surface.scrollHeight) - size);
+  const inset = align === 'center' ? Math.max(horizontal ? 20 : 24,size/3) : 18;
+  const offset = target.getBoundingClientRect()[edge] - surface.getBoundingClientRect()[edge];
+  const position = Math.min(maximum,Math.max(0,start + offset - inset));
+  const distance = Math.abs(position - start);
+  // A repeated click or a destination clamped at the end of the book must
+  // neither add an empty step nor clear the Forward stack.
+  if (distance > .75) jumps.record(origin);
+  wheelMotion.reset();
+  const behavior = distance > 3 * size ? 'instant' : scrollBehavior();
+  surface.scrollTo({[edge]:position,behavior});
 }
 async function jumpToBookmark(id) {
+  const origin = captureJump();
+  state.tracker?.cancel();
   const bm = state.current?.bookmarks?.find(x => x.id === id);
   if (!bm) return;
   stopAutoScroll();
@@ -589,6 +627,7 @@ async function jumpToBookmark(id) {
         selection?.removeAllRanges();
         selection?.addRange(range);
       }
+      recordEpubJump(origin);
       addEpubAnnotation(bm);
     } catch { toast('Не удалось восстановить эту EPUB-закладку'); }
     return;
@@ -596,22 +635,30 @@ async function jumpToBookmark(id) {
   if (bm.page && state.currentFormat === 'pdf') {
     const sequence = state.openSequence;
     const page = state.pdfPageStates.get(bm.page);
-    const request = state.pdfJump = Symbol();
     if (!page) { toast('Страница закладки не найдена'); return; }
+    const request = state.pdfJump = { page };
     try {
       await renderPdfTextLayer(bm.page);
     } catch (error) {
-      if (sequence === state.openSequence && request === state.pdfJump) toast('Не удалось загрузить страницу PDF');
+      if (sequence === state.openSequence && request === state.pdfJump) {
+        state.pdfJump = null;
+        toast('Не удалось загрузить страницу PDF');
+      }
       return;
     }
     if (sequence !== state.openSequence || request !== state.pdfJump) return;
+    state.pdfJump = null;
   }
   const range = bookmarkRange(bm);
-  if (!range) { toast('Фрагмент не найден. Возможно, изменился файл книги.'); return; }
-  scrollRangeToCenter(range);
+  if (!range) {
+    const page = state.pdfPageStates.get(bm.page);
+    if (page && !needsPdfText(page)) releasePdfTextLayer(page);
+    toast('Фрагмент не найден. Возможно, изменился файл книги.');
+    return;
+  }
+  scrollToBookTarget(range,origin,'center');
   window.getSelection()?.removeAllRanges();
   window.getSelection()?.addRange(range);
-  if (!bm.page) highlightRange(range,bm.color);
 }
 function deleteBookmark(id) {
   if (!state.current) return;
@@ -789,7 +836,12 @@ function imageMimeFromName(name) {
   const ext = String(name || '').split('.').pop().toLowerCase();
   return ({ jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', gif:'image/gif', webp:'image/webp', avif:'image/avif' })[ext] || 'application/octet-stream';
 }
-function countWords(text) { return (String(text||'').match(/[\p{L}\p{N}]+/gu) || []).length; }
+function countWords(text) {
+  const pattern = /[\p{L}\p{N}]+/gu;
+  let count = 0;
+  while (pattern.test(text || '')) count++;
+  return count;
+}
 function displayEpub(rendition, target) {
   // epub.js reports section failures via an event and can leave display() pending.
   let fail, timer;
@@ -909,6 +961,8 @@ async function openEpub(bytes, bookRecord, sequence) {
   const renditionReady = new Promise(resolve => { resolveRenditionReady = resolve; });
   state.epubRenditionReady = renditionReady;
   state.resolveEpubRenditionReady = resolveRenditionReady;
+  const { default:ePub } = await import('epubjs');
+  if (sequence !== state.openSequence) return;
   const book = ePub();
   // epub.js leaves its navigation promise pending if a declared NAV/NCX is missing.
   const loadNavigation = book.loadNavigation.bind(book);
@@ -921,7 +975,7 @@ async function openEpub(bytes, bookRecord, sequence) {
     }
   };
   state.epub = book;
-  await book.open(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), 'binary');
+  await book.open(bookBuffer(bytes), 'binary');
   let navigationTimer;
   const navigation = await Promise.race([
     book.loaded.navigation,
@@ -989,6 +1043,7 @@ async function openEpub(bytes, bookRecord, sequence) {
   const rendition = book.renderTo(host, getEpubRenderOptions(settings.readingMode));
   state.rendition = rendition;
   rendition.on('rendered', (_section, view) => {
+    if (sequence === state.openSequence) attachBookLinks(view,sequence);
     if (sequence === state.openSequence) attachEpubWheelForwarding(rendition, view,
       wheelSettings, event => sequence === state.openSequence && manualInput(event), wheelMotion);
   });
@@ -1017,21 +1072,6 @@ async function openEpub(bytes, bookRecord, sequence) {
     if (location?.start?.cfi) bookRecord.cfi = location.start.cfi;
     const progress = getEpubProgress(location, book);
     if (Number.isFinite(progress)) bookRecord.progress = progress;
-    // During a TOC click, epub.js may emit an intermediate relocated event
-    // for the spine document before Litora has finished scrolling to the
-    // requested fragment. Several NCX entries can share that same XHTML file;
-    // selecting the first matching resource briefly highlights the wrong
-    // chapter. Keep the current highlight until the requested anchor is ready.
-    if (!state.pendingTocNavigation) {
-      const currentHref = String(location?.start?.href || '').split('#')[0];
-      const active = state.currentToc?.[state.currentTocIndex];
-      const tocIndex = active?.resource === currentHref ? state.currentTocIndex :
-        (state.currentToc || []).findIndex(item => item.resource === currentHref);
-      if (tocIndex >= 0 && tocIndex !== state.currentTocIndex) {
-        state.currentTocIndex = tocIndex;
-        if (state.activePanel === 'toc') document.querySelectorAll('.toc-item').forEach((button, index) => button.classList.toggle('active', index === tocIndex));
-      }
-    }
     bookRecord.lastRead = Date.now();
     updateProgress(bookRecord.progress);
     persistState();
@@ -1084,13 +1124,13 @@ async function openEpub(bytes, bookRecord, sequence) {
   }
   const activeHref = String(state.currentLocation?.start?.href || '').split('#')[0];
   for (const item of state.currentToc) {
+    if (item.resource || !String(item.href).trim().startsWith('#')) continue;
     const resolved = resolveEpubTocTarget(book, item.href, activeHref);
     item.resource = (resolved || '').split('#')[0];
   }
-  if (!state.pendingTocNavigation) state.currentTocIndex = state.currentToc.findIndex(item => item.resource === activeHref);
+
   for (const bm of bookRecord.bookmarks || []) if (bm.cfi) addEpubAnnotation(bm);
   state.currentWordCount = 0;
-  renderSidePanel();
   persistState();
 }
 function applyEpubTheme() {
@@ -1218,6 +1258,7 @@ async function renderPdfPage(pageNumber) {
   const pageState = state.pdfPageStates.get(pageNumber);
   if (!pageState || pageState.rendered) return null;
   if (!await ensurePdfPage(pageState) || pageState.sequence !== state.openSequence || pageState.rendered) return null;
+  if (!pageState.visible) return null;
   if (pageState.renderTask) return pageState.renderTask.promise;
   if (!pageState.canvas.width || !pageState.canvas.height) {
     pageState.canvas.width = pageState.pixelWidth;
@@ -1232,9 +1273,7 @@ async function renderPdfPage(pageNumber) {
     pageState.rendered = true;
   } finally {
     pageState.renderTask = null;
-    const shouldEvict = pageState.evictWhenDone;
-    pageState.evictWhenDone = false;
-    if (shouldEvict && pageState.rendered) {
+    if (!pageState.visible) {
       pageState.canvas.width = 0;
       pageState.canvas.height = 0;
       pageState.rendered = false;
@@ -1242,7 +1281,11 @@ async function renderPdfPage(pageNumber) {
   }
   return null;
 }
+function needsPdfText(page) {
+  return page.visible || page.keepTextLayer || state.pdfJump?.page === page;
+}
 function releasePdfTextLayer(page) {
+  textIndexes.delete(page.wrapper);
   if (window.CSS?.highlights) {
     for (const [name, highlights] of CSS.highlights) {
       if (!name.startsWith('litora-')) continue;
@@ -1261,7 +1304,7 @@ async function renderPdfTextLayer(pageNumber, textContent = null) {
   const sequence = pageState.sequence;
   pageState.textLayerTask = (async () => {
     const content = textContent || await pdfContent(pageState);
-    if (sequence !== state.openSequence) return;
+    if (sequence !== state.openSequence || !needsPdfText(pageState)) return;
     pageState.textLayer.replaceChildren();
     try {
       if (pdfjsLib.TextLayer) {
@@ -1278,7 +1321,7 @@ async function renderPdfTextLayer(pageNumber, textContent = null) {
       console.warn('PDF text layer fallback', error);
       pageState.textLayer.textContent = content.items.map(item => item.str).join('');
     }
-    if (sequence !== state.openSequence) {
+    if (sequence !== state.openSequence || !needsPdfText(pageState)) {
       pageState.textLayer.replaceChildren();
       return;
     }
@@ -1295,7 +1338,11 @@ async function renderPdfTextLayer(pageNumber, textContent = null) {
   })().finally(() => { pageState.textLayerTask = null; });
   return pageState.textLayerTask;
 }
+let pdfjsLib;
 async function openPdf(bytes, sequence) {
+  pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  if (sequence !== state.openSequence) return;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
   const loading = pdfjsLib.getDocument({
     data: bytes, isEvalSupported: false, enableXfa: false,
     cMapUrl: new URL('./pdf-assets/cmaps/', document.baseURI).href, cMapPacked: true,
@@ -1317,7 +1364,7 @@ async function openPdf(bytes, sequence) {
     if (sequence !== state.openSequence) return;
     for (const { target, contentRect } of entries) {
       const page = state.pdfPageStates.get(Number(target.dataset.page));
-      if (page) target.querySelector('.pdf-text-layer').style.transform = `scale(${contentRect.width / page.viewport.width})`;
+      if (page) page.textLayer.style.transform = `scale(${contentRect.width / page.viewport.width})`;
     }
   });
   const canObserve = typeof IntersectionObserver !== 'undefined';
@@ -1329,16 +1376,13 @@ async function openPdf(bytes, sequence) {
         const pageState = state.pdfPageStates.get(pageNumber);
         if (pageState) pageState.visible = entry.isIntersecting;
         if (entry.isIntersecting && pageState) {
-          pageState.evictWhenDone = false;
           void renderPdfPage(pageNumber).catch(err => console.error('PDF page render failed', err));
           void renderPdfTextLayer(pageNumber).catch(err => console.error('PDF text layer failed', err));
         } else {
-          if (pageState?.textLayerRendered && !pageState.keepTextLayer) {
+          if (pageState?.textLayerRendered && !needsPdfText(pageState)) {
             releasePdfTextLayer(pageState);
           }
-          if (pageState?.renderTask) {
-            pageState.evictWhenDone = true;
-          } else if (pageState?.rendered) {
+          if (pageState?.rendered) {
             pageState.canvas.width = 0;
             pageState.canvas.height = 0;
             pageState.rendered = false;
@@ -1359,24 +1403,23 @@ async function openPdf(bytes, sequence) {
     wrapper.append(canvas,textLayer);
     fragment.append(wrapper);
     const entry = { number:pageNum, available, page:pageNum === number ? initial : null,
-      canvas, wrapper, textLayer, sequence, visible:!canObserve, rendered:false, textLayerRendered:false };
+      canvas, wrapper, textLayer, sequence, visible:!canObserve || pageNum === number, rendered:false, textLayerRendered:false };
     sizePdfPage(entry,estimate);
     state.pdfPageStates.set(pageNum,entry);
   }
   viewportRoot.append(fragment);
   for (const entry of state.pdfPageStates.values()) {
     state.pdfResize.observe(entry.wrapper);
-    state.pdfObserver?.observe(entry.wrapper);
     if (!canObserve || entry.number === number) {
       await Promise.all([renderPdfTextLayer(entry.number),renderPdfPage(entry.number)]);
       if (sequence !== state.openSequence) return;
     }
   }
   state.currentToc = Array.from({length:state.pdf.numPages},(_,i)=>({label:`Страница ${i+1}`,page:i+1}));
-  renderSidePanel();
-
 }
 async function openCbz(bytes, sequence) {
+  const { default:JSZip } = await import('jszip');
+  if (sequence !== state.openSequence) return;
   const zip = await JSZip.loadAsync(bytes);
   if (sequence !== state.openSequence) return;
   const files = Object.values(zip.files).filter(file =>
@@ -1384,7 +1427,8 @@ async function openCbz(bytes, sequence) {
     !file.name.split('/').some(part => part === '__MACOSX' || part.startsWith('.')) &&
     /\.(jpe?g|png|gif|webp|avif)$/i.test(file.name)
   );
-  files.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));
+  const names = new Intl.Collator(undefined, {numeric:true});
+  files.sort((a,b) => names.compare(a.name, b.name));
   if (!files.length) throw new Error('В архиве комикса не найдены изображения');
 
   const totalBytes = files.reduce((sum, file) => sum + Number(file._data?.uncompressedSize || 0), 0);
@@ -1398,6 +1442,7 @@ async function openCbz(bytes, sequence) {
     if (loads.has(index)) return loads.get(index);
     let failed = false;
     const pending = (async () => {
+      if (file._data?.uncompressedSize > MAX_CBZ_PAGE) throw new Error(`Страница ${index + 1} превышает лимит 100 МБ`);
       const rawBlob = await file.async('blob');
       if (sequence !== state.openSequence || shell.dataset.visible !== 'true' || !image.isConnected) return;
       if (rawBlob.size > MAX_CBZ_PAGE) throw new Error(`Страница ${index + 1} превышает лимит 100 МБ`);
@@ -1445,25 +1490,30 @@ async function openCbz(bytes, sequence) {
   };
 
   const shells = [];
+  const fragment = document.createDocumentFragment();
   for (let index = 0; index < files.length; index += 1) {
     if (sequence !== state.openSequence) return;
     const shell = document.createElement('div');
     shell.className = 'comic-page-shell';
     shell.dataset.pageIndex = String(index);
-    shell.style.minHeight = 'min(85vh, 900px)';
-    shell.style.display = 'flex';
-    shell.style.alignItems = 'center';
-    shell.style.justifyContent = 'center';
     const image = document.createElement('img');
     image.className = 'comic-page';
     image.alt = `Страница ${index + 1}`;
     image.loading = 'lazy';
     image.decoding = 'async';
+    // Keep the measured aspect ratio when an offscreen page is unloaded.
+    image.addEventListener('load', () => {
+      if (!image.naturalWidth || !image.naturalHeight) return;
+      image.width = image.naturalWidth;
+      image.height = image.naturalHeight;
+      image.style.aspectRatio = image.naturalWidth + ' / ' + image.naturalHeight;
+    }, {once:true});
     shell.appendChild(image);
-    $('reader').appendChild(shell);
+    fragment.appendChild(shell);
     shells.push({ shell, image, file:files[index], index });
   }
 
+  $('reader').append(fragment);
   const updateVisiblePages = () => {
     if (sequence !== state.openSequence) return;
     const viewportRect = $('reader-viewport').getBoundingClientRect();
@@ -1496,11 +1546,46 @@ async function openCbz(bytes, sequence) {
 
   state.currentToc = files.map((_, index) => ({ label: `Страница ${index + 1}`, index }));
   state.currentWordCount = 0;
-  renderSidePanel();
 }
 async function openNonEpub(bytes, bookRecord, sequence) {
   const format = bookRecord.format;
-  if (format === 'fb2') {
+  if (format === 'mobi') {
+    state.mobiController = new AbortController();
+    const parsed = await loadMobi(bytes, state.mobiController.signal);
+    if (sequence !== state.openSequence) return;
+    if (parsed.title) bookRecord.title = parsed.title;
+    if (parsed.author) bookRecord.author = parsed.author;
+    if (!bookRecord.coverDataUrl && /^image\/(png|jpeg|gif|webp|avif)$/i.test(parsed.cover?.type)) {
+      try { bookRecord.coverDataUrl = await coverThumbnail(parsed.cover); }
+      catch { /* A missing cover does not affect the text. */ }
+    }
+    if (sequence !== state.openSequence) return;
+    const images = parsed.images.map(blob => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      state.objectUrls.push(url);
+      return url;
+    });
+    for (const part of parsed.chapters) {
+      const section = makeChapter('', part.html);
+      section.querySelector('.chapter-heading').remove();
+      for (const image of section.querySelectorAll('img[data-illustration]')) {
+        const src = images[Number(image.dataset.illustration)];
+        if (src) image.src = src;
+        else image.remove();
+      }
+      if (!section.textContent.trim() && !section.querySelector('img')) { section.remove(); continue; }
+      const headings = [...section.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(h => h.textContent.trim());
+      if (headings.length) {
+        for (const element of headings) state.currentToc.push({label:element.textContent.trim(), element});
+      } else {
+        const label = part.label || section.textContent.trim().split(/\n/)[0].slice(0,70) || 'Иллюстрация';
+        state.currentToc.push({label, element:section});
+      }
+    }
+    if (!state.currentToc.length) throw new Error('В MOBI не найдено содержимое');
+    state.currentWordCount = countWords($('reader').innerText);
+  } else if (format === 'fb2') {
     const parsed = parseFb2(bytes);
     if (!parsed.chapters.length) throw new Error('В FB2 не найден текст книги');
     if (parsed.title) bookRecord.title = parsed.title;
@@ -1518,29 +1603,33 @@ async function openNonEpub(bytes, bookRecord, sequence) {
     const text = await readText(bytes);
     if (sequence !== state.openSequence) return;
     makeChapter(bookRecord.title || bookRecord.name,escapeTextToHtml(text));
-    state.currentToc = [{label:'Весь текст',index:0}];
+    state.currentToc = [...$('reader').querySelectorAll('.chapter-content p')]
+      .filter(p => !p.querySelector('br') && p.textContent.length <= 110 &&
+        /^(?:(?:глава|часть|книга)\s+(?:\d+|[ivxlcdm]+)(?:$|[. :—–-])|(?:пролог|эпилог)$)/iu.test(p.textContent.trim()))
+      .map(element => ({label:element.textContent.trim(),element}));
+    if (state.currentToc.length < 2) state.currentToc = [{label:'Весь текст',index:0}];
     state.currentWordCount = countWords(text);
   } else if (format === 'md' || format === 'markdown') {
-    const text = await readText(bytes);
+    const { marked } = await import('marked');
     if (sequence !== state.openSequence) return;
-    const parsedMarkdown = await marked.parse(text);
+    const html = await marked.parse(decodeTextBytes(bytes));
     if (sequence !== state.openSequence) return;
-    const html = DOMPurify.sanitize(parsedMarkdown);
     makeChapter(bookRecord.title || bookRecord.name,html);
     state.currentToc = [{label:'Весь документ',index:0}];
     state.currentWordCount = countWords($('reader').innerText);
   } else if (format === 'docx') {
-    const result = await mammoth.convertToHtml({ arrayBuffer:bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength) });
+    const { default:mammoth } = await import('mammoth/mammoth.browser');
     if (sequence !== state.openSequence) return;
-    makeChapter(bookRecord.title || bookRecord.name,DOMPurify.sanitize(result.value));
+    const result = await mammoth.convertToHtml({ arrayBuffer:bookBuffer(bytes) });
+    if (sequence !== state.openSequence) return;
+    makeChapter(bookRecord.title || bookRecord.name,result.value);
     state.currentToc = [{label:'Документ',index:0}];
     state.currentWordCount = countWords($('reader').innerText);
   } else if (format === 'html' || format === 'htm') {
     const text = await readText(bytes);
     if (sequence !== state.openSequence) return;
     const parsed = new DOMParser().parseFromString(text,'text/html');
-    const html = DOMPurify.sanitize(parsed.body.innerHTML);
-    makeChapter(parsed.title || bookRecord.title || bookRecord.name,html);
+    makeChapter(parsed.title || bookRecord.title || bookRecord.name,parsed.body.innerHTML);
     state.currentToc = [{label:parsed.title || 'Документ',index:0}];
     state.currentWordCount = countWords($('reader').innerText);
   } else if (format === 'rtf') {
@@ -1551,7 +1640,11 @@ async function openNonEpub(bytes, bookRecord, sequence) {
   } else {
     throw new Error(`Формат ${format.toUpperCase()} пока не поддерживается внутри читалки`);
   }
-  renderSidePanel();
+  if (['md','markdown','docx','html','htm'].includes(format)) {
+    const headings = [...$('reader').querySelectorAll('.chapter-content :is(h1,h2,h3,h4,h5,h6)')];
+    const toc = headings.map(element => ({label:element.textContent.trim(),element})).filter(item => item.label);
+    if (toc.length) state.currentToc = toc;
+  }
 }
 async function openBook(id) {
   const record = findBook(id);
@@ -1568,8 +1661,8 @@ async function openBook(id) {
     renderLibrary();
     updateProgress();
     renderSidePanel();
-    const supported = new Set(['epub','fb2','txt','pdf','cbz','docx','rtf','md','markdown','html','htm']);
-    if (!supported.has(record.format)) throw new Error(`Формат ${formatLabel(record.format)} пока не поддерживается. Открой EPUB, FB2, PDF, TXT, DOCX, RTF, Markdown, HTML или CBZ.`);
+    const supported = new Set(['epub','fb2','mobi','txt','pdf','cbz','docx','rtf','md','markdown','html','htm']);
+    if (!supported.has(record.format)) throw new Error(`Формат ${formatLabel(record.format)} пока не поддерживается. Открой EPUB, FB2, MOBI, PDF, TXT, DOCX, RTF, Markdown, HTML или CBZ.`);
     const payload = await window.litora.readBook(id);
     if (sequence !== state.openSequence) return;
     const bytes = payload.bytes instanceof Uint8Array ? payload.bytes : new Uint8Array(payload.bytes);
@@ -1591,23 +1684,36 @@ async function openBook(id) {
     if (sequence !== state.openSequence) return;
     updateReadingMode();
     if (record.format !== 'epub') {
-      const images = [...$('reader').querySelectorAll('img')];
-      await Promise.race([Promise.allSettled(images.map(img => img.decode?.())), new Promise(resolve => setTimeout(resolve, 1500))]);
+      const images = [...$('reader').querySelectorAll('img[src]')];
+      if (images.length) {
+        let timer;
+        await Promise.race([
+          Promise.allSettled(images.map(img => img.decode())),
+          new Promise(resolve => { timer = setTimeout(resolve, 1500); })
+        ]).finally(() => clearTimeout(timer));
+      }
       if (sequence !== state.openSequence) return;
       await new Promise(resolve => requestAnimationFrame(resolve));
       if (sequence !== state.openSequence) return;
       restoreReaderPosition(record);
+      // Start observation at the restored position. Otherwise PDF.js can
+      // start drawing the first pages before a saved page near the end.
+      if (state.pdfObserver) {
+        for (const entry of state.pdfPageStates.values()) state.pdfObserver.observe(entry.wrapper);
+      }
     }
     record.lastRead = Date.now();
     if (!record.status || record.status === 'unread') record.status = 'reading';
     state.ready = true;
     if (record.format === 'pdf') void indexPdf(sequence).catch(error => console.warn('PDF indexing',error));
-    state.lastTick = Date.now();
+    resetReadingClock();
     renderLibrary();
     if (record.format !== 'epub' && record.format !== 'cbz') restoreHtmlHighlights();
     updateHeader();
     updateProgress();
-    renderSidePanel();
+    if (!state.epub || state.activePanel !== 'toc') renderSidePanel();
+    state.tracker = followReading({state, target:getReaderScrollTarget(), reader:$('reader'),
+      paused:readingPaused, select:selectChapter, findAnchor:findEpubAnchor});
     persistState();
     toast(`Открыта книга: ${record.title || record.name}`);
     return true;
@@ -1670,13 +1776,17 @@ function saveProgress() {
   updateProgress();
   persistState();
 }
+function resetReadingClock(now = Date.now()) {
+  state.lastTick = document.hasFocus() && !document.hidden ? now : null;
+}
 function tickReadingTime(wasFocused = false) {
-  if (readingPaused() || !state.ready || !state.current || (!wasFocused && !document.hasFocus())) { state.lastTick = Date.now(); return; }
+  const start = state.lastTick;
   const now = Date.now();
-  const elapsed = Math.min(60,Math.floor((now-state.lastTick)/1000));
-  state.lastTick = now;
+  resetReadingClock(now);
+  if (start === null || (!wasFocused && state.lastTick === null) || readingPaused() ||
+      !state.ready || !state.current || document.querySelector('dialog[open]')) return;
+  const elapsed = recordReading(state.current,start,now);
   if (elapsed > 0) {
-    state.current.readingSeconds = (state.current.readingSeconds || 0) + elapsed;
     updateProgress();
     persistState();
   }
@@ -2032,11 +2142,11 @@ async function scrollEpubRange(manager, view, range, margin = 18, isCurrent = ()
   return container.scrollTop;
 }
 
-async function displayEpubTocTarget(book, rendition, href, currentHref = '', isCurrent = () => true) {
+async function displayEpubTocTarget(book, rendition, href, currentHref = '', isCurrent = () => true, canonical = false) {
   const rawHref = String(href || '').trim();
   if (!rawHref) throw new Error('В записи оглавления отсутствует ссылка');
 
-  const resolved = resolveEpubTocTarget(book, rawHref, currentHref);
+  const resolved = canonical ? rawHref : resolveEpubTocTarget(book, rawHref, currentHref);
   if (!resolved) throw new Error('В оглавлении указана неизвестная глава');
   if (/^epubcfi\(/i.test(resolved)) {
     await displayEpub(rendition, resolved);
@@ -2297,8 +2407,88 @@ async function scrollEpubAnchor(manager, view, anchor, isCurrent = () => true) {
   return isCurrent() ? container.scrollTop : false;
 }
 
-async function openTocItem(index) {
-  const item = state.currentToc?.[index];
+function captureJump() {
+  if (!state.ready || readingPaused() || !state.tracker) return null;
+  const target = getReaderScrollTarget();
+  const anchor = state.tracker.snapshot();
+  const cfi = anchor?.cfi || state.currentLocation?.start?.cfi || state.current?.cfi;
+  if (state.rendition && !cfi) return null;
+  const point = {anchor,cfi,top:target.scrollTop,left:target.scrollLeft};
+  if (state.isPageMode && !state.rendition) {
+    point.width = target.clientWidth;
+    point.height = target.clientHeight;
+    point.extent = target.scrollWidth;
+  }
+  return point;
+}
+function recordEpubJump(origin) {
+  if (!origin) return;
+  const before = origin.anchor;
+  const after = state.tracker?.snapshot();
+  if (before?.cfi && before.cfi === after?.cfi && Math.abs(before.offset - after.offset) < 1) return;
+  jumps.record(origin);
+}
+async function restoreJump(point) {
+  const sequence = state.openSequence;
+  if (!manualInput()) return false;
+  state.pdfJump = null;
+  try {
+    if (state.rendition) {
+      const result = await displayEpubPosition(state.rendition,point.cfi,{align:'start'});
+      if (result === undefined || sequence!==state.openSequence || readingPaused()) return false;
+    }
+    const target = getReaderScrollTarget();
+    // CSS columns include a gap. Rounding the distance to a multiple of
+    // clientWidth drifts after a long jump, even when layout never changed.
+    const sameColumns = state.isPageMode && !state.rendition && point.width === target.clientWidth &&
+      point.height === target.clientHeight && point.extent === target.scrollWidth;
+    if (sameColumns || (!state.tracker.restore(point.anchor) && !state.rendition)) {
+      target.scrollTo({top:point.top,left:point.left,behavior:'instant'});
+    }
+    state.tracker.cancel();
+    return true;
+  } catch {
+    if (sequence===state.openSequence) toast('Не удалось вернуться к этому месту');
+    return false;
+  }
+}
+const jumps = createJumpHistory(captureJump,restoreJump,(back,forward)=>{
+  $('jump-back').disabled = !back;
+  $('jump-forward').disabled = !forward;
+});
+$('jump-back').onclick = () => jumps.go();
+$('jump-forward').onclick = () => jumps.go(true);
+function historyMouse(event) {
+  if (![3,4].includes(event.button) || !state.ready || readingPaused() || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  if (event.type === 'mouseup') void jumps.go(event.button===4);
+}
+function listenHistoryMouse(doc) {
+  for (const type of ['mousedown','mouseup','auxclick']) doc.addEventListener(type,historyMouse,true);
+}
+listenHistoryMouse(document);
+
+function attachBookLinks(view,sequence) {
+  const doc = view.contents?.document;
+  if (!doc) return;
+  listenHistoryMouse(doc);
+  // Handle spine links before epub.js can also navigate via its onclick.
+  doc.addEventListener('click', event => {
+    if (sequence!==state.openSequence || !state.ready || readingPaused()) return;
+    const href = event.target.closest?.('a[href]')?.getAttribute('href');
+    if (!href) return;
+    const target = resolveEpubLink(state.epub,view.section,href);
+    if (!target) return;
+    event.preventDefault();
+    event.stopPropagation();
+    void openTocItem(null,target);
+  },true);
+}
+
+async function openTocItem(index, link = null) {
+  const origin = captureJump();
+  state.tracker?.cancel();
+  const item = link ? {href:link} : state.currentToc?.[index];
   if (!item) return;
   stopAutoScroll();
   console.info('Litora: TOC click received', {
@@ -2342,11 +2532,11 @@ async function openTocItem(index) {
         const href = String(item.href || '').trim();
         if (!href) throw new Error(`В записи оглавления нет ссылки: ${item.label || index + 1}`);
         const stillCurrent = () => isCurrent() && rendition === state.rendition && book === state.epub;
-        const positioned = await displayEpubTocTarget(book, rendition, href, state.currentLocation?.start?.href || '', stillCurrent);
+        const positioned = await displayEpubTocTarget(book, rendition, href, state.currentLocation?.start?.href || '', stillCurrent, Boolean(link));
         console.info('Litora: EPUB target display result', { index, positioned, stillCurrent: stillCurrent() });
-        if (!positioned || !stillCurrent() || state.currentToc?.[index] !== item) return;
-        state.currentTocIndex = index;
-        document.querySelectorAll('.toc-item').forEach((button, i) => button.classList.toggle('active', i === index));
+        if (!positioned || !stillCurrent() || (!link && state.currentToc?.[index] !== item)) return;
+        recordEpubJump(origin);
+        if (!link) selectChapter(index);
         console.info('Litora: TOC task completed', { index, href: item.href });
       });
       await task;
@@ -2358,7 +2548,7 @@ async function openTocItem(index) {
     // scrollIntoView, which can choose the wrong scrolling ancestor in Electron.
     let target = item.element || null;
     if (state.currentFormat === 'pdf' && item.page) {
-      target = $('reader').querySelector(`[data-page="${item.page}"]`);
+      target = state.pdfPageStates.get(item.page)?.wrapper;
     } else if (state.currentFormat === 'cbz' && item.index != null) {
       target = $('reader').querySelectorAll('.comic-page-shell')[item.index] || null;
     } else if (item.index != null) {
@@ -2371,21 +2561,9 @@ async function openTocItem(index) {
       return;
     }
 
-    if (state.isPageMode) {
-      const reader = $('reader');
-      const targetRect = target.getBoundingClientRect();
-      const readerRect = reader.getBoundingClientRect();
-      const left = reader.scrollLeft + targetRect.left - readerRect.left - 18;
-      reader.scrollTo({ left: Math.max(0, left), behavior: scrollBehavior() });
-    } else {
-      const viewport = $('reader-viewport');
-      const targetRect = target.getBoundingClientRect();
-      const viewportRect = viewport.getBoundingClientRect();
-      const top = viewport.scrollTop + targetRect.top - viewportRect.top - 18;
-      viewport.scrollTo({ top: Math.max(0, top), behavior: scrollBehavior() });
-    }
-    state.currentTocIndex = index;
-    document.querySelectorAll('.toc-item').forEach((button, i) => button.classList.toggle('active', i === index));
+    scrollToBookTarget(target,origin,'start');
+    selectChapter(index);
+    state.tracker?.capture();
   } catch (err) {
     if (tocNavigationId !== null && state.pendingTocNavigation?.id !== tocNavigationId) return;
     console.error('Litora: TOC navigation failed', { index, item, format: state.currentFormat }, err);
@@ -2394,6 +2572,7 @@ async function openTocItem(index) {
   } finally {
     if (tocNavigationId !== null && state.pendingTocNavigation?.id === tocNavigationId) {
       state.pendingTocNavigation = null;
+      state.tracker?.cancel();
     }
   }
 }
@@ -2401,6 +2580,7 @@ function resetSearch() {
   state.searchSequence++;
   state.searchQuery = '';
   state.searchHits = [];
+  state.searchPage = null;
   state.searchIndex = -1;
   pinPdfSearchPage(null);
   updateProgress();
@@ -2409,66 +2589,84 @@ function pinPdfSearchPage(entry) {
   const old = state.pdfSearchPage;
   if (old && old !== entry) {
     old.keepTextLayer = false;
-    if (!old.visible && old.textLayerRendered) releasePdfTextLayer(old);
+    if (!needsPdfText(old) && old.textLayerRendered) releasePdfTextLayer(old);
   }
   state.pdfSearchPage = entry;
   if (entry) entry.keepTextLayer = true;
 }
+async function epubSearchRoot(book, section, cache) {
+  const doc = cache.get(section.index) || await book.load(section.href);
+  const root = doc.body || doc.documentElement;
+  if (!cache.has(section.index) && cache.size < 16 && root.textContent.length <= 128000) {
+    cache.set(section.index, doc);
+  }
+  return root;
+}
+
+async function collectSearchHits(pattern, sequence) {
+  if (!state.epub && !state.pdf) return indexTextMatches($('reader'), pattern);
+  const hits = pagedMatches();
+  const book = state.epub;
+  const pages = book ? book.spine.spineItems : state.pdfPageStates.values();
+  $('footer-status').textContent = book ? 'Поиск по главам…' : 'Поиск по страницам…';
+  let processed = 0;
+  for (const page of pages) {
+    if (sequence !== state.searchSequence) return;
+    if (book) {
+      const root = await epubSearchRoot(book, page, state.epubTextCache);
+      if (sequence !== state.searchSequence) return;
+      hits.add(page, indexTextMatches(root, pattern, true));
+    } else {
+      const text = await pdfText(page);
+      if (sequence !== state.searchSequence) return;
+      let count = 0;
+      while (pattern.test(text)) count++;
+      hits.add(page, count);
+    }
+    if (++processed % 32 === 0) await new Promise(resolve => requestAnimationFrame(resolve));
+  }
+  return hits;
+}
+
 async function searchBook() {
   const query = $('book-search').value.trim();
-  if (!query || !state.current || !state.ready) return;
-  stopAutoScroll();
+  if (!query || !state.current || !state.ready || readingPaused()) return;
   const sequence = state.searchSequence;
+  if (state.searchBusy === sequence) return;
+  state.searchBusy = sequence;
+  state.tracker?.cancel();
+  stopAutoScroll();
   try {
+    const pattern = literalPattern(query);
     if (query !== state.searchQuery) {
       state.searchQuery = query;
-      state.searchHits = [];
       state.searchIndex = -1;
-      const hits = [];
-      if (state.epub) {
-        const book = state.epub;
-        $('footer-status').textContent = 'Поиск по главам…';
-        const cache = state.epubTextCache;
-        for (const section of book.spine.spineItems) {
-          if (sequence !== state.searchSequence) return;
-          const doc = cache.get(section.index) || await book.load(section.href);
-          if (sequence !== state.searchSequence) return;
-          const root = doc.body || doc.documentElement;
-          if (!cache.has(section.index) && cache.size < 16 && root.textContent.length <= 128000) {
-            cache.set(section.index,doc);
-          }
-          for (const range of findTextRanges(root, query)) hits.push(section.cfiFromRange(range));
-        }
-      } else if (state.pdf) {
-        $('footer-status').textContent = 'Поиск по страницам…';
-        const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
-        for (let pageNum = 1; pageNum <= state.pdf.numPages; pageNum++) {
-          if (sequence !== state.searchSequence) return;
-          const entry = state.pdfPageStates.get(pageNum);
-          if (!entry) continue;
-          const text = await pdfText(entry);
-          if (sequence !== state.searchSequence) return;
-          let ordinal = 0;
-          for (const match of text.matchAll(pattern)) hits.push({pageNum, ordinal:ordinal++});
-          if (pageNum % 32 === 0) await new Promise(resolve => requestAnimationFrame(resolve));
-        }
-      } else {
-        for (const range of findTextRanges($('reader'), query)) hits.push(range);
-      }
+      const hits = await collectSearchHits(pattern, sequence);
       if (sequence !== state.searchSequence) return;
       state.searchHits = hits;
     }
     const hits = state.searchHits;
     if (!hits.length) { $('footer-status').textContent = 'Совпадений не найдено'; return; }
     state.searchIndex = (state.searchIndex + 1) % hits.length;
-    let hit = hits[state.searchIndex];
-    if (hit.pageNum) {
-      const entry = state.pdfPageStates.get(hit.pageNum);
-      pinPdfSearchPage(entry);
-      await renderPdfTextLayer(hit.pageNum);
-      if (sequence !== state.searchSequence || entry !== state.pdfSearchPage) return;
-      hit = [...findTextRanges(entry.wrapper,query)][hit.ordinal];
+    let hit = hits.at(state.searchIndex);
+    if (state.pdf || state.epub) {
+      const { page, ordinal } = hit;
+      let root;
+      if (state.pdf) {
+        pinPdfSearchPage(page);
+        await renderPdfTextLayer(page.number);
+        if (sequence !== state.searchSequence || page !== state.pdfSearchPage) return;
+        root = page.wrapper;
+      } else if (state.searchPage?.page !== page) {
+        root = await epubSearchRoot(state.epub, page, state.epubTextCache);
+        if (sequence !== state.searchSequence) return;
+      }
+      if (state.searchPage?.page !== page) {
+        state.searchPage = { page, matches:indexTextMatches(root, pattern) };
+      }
+      hit = state.searchPage.matches.at(ordinal);
       if (!hit) { $('footer-status').textContent = 'Не удалось выделить совпадение'; return; }
+      if (state.epub) hit = page.cfiFromRange(hit);
     }
     if (typeof hit === 'string') {
       console.info('Litora: EPUB search navigating to result', {
@@ -2498,7 +2696,7 @@ async function searchBook() {
         }
       }
     } else {
-      scrollRangeToCenter(hit);
+      scrollToBookTarget(hit,null,'center');
       window.getSelection()?.removeAllRanges();
       window.getSelection()?.addRange(hit);
     }
@@ -2508,6 +2706,8 @@ async function searchBook() {
     resetSearch();
     console.warn('Ошибка поиска', err);
     toast('Не удалось выполнить поиск в книге');
+  } finally {
+    if (state.searchBusy === sequence) state.searchBusy = null;
   }
 }
 function changeFont(delta) {
@@ -2555,6 +2755,7 @@ function updateRangeLabels() {
   $('setting-auto-scroll-speed-value').textContent = `${$('setting-auto-scroll-speed').value} px/с`;
 }
 async function exportBackup() {
+  tickReadingTime();
   try { await flushState(); const ok = await window.litora.exportBackup(); if (ok) toast('Резервная копия создана'); }
   catch (err) { toast(err.message || 'Не удалось экспортировать библиотеку'); }
 }
@@ -2562,6 +2763,7 @@ async function importBackup() {
   if (state.importing || state.mutating || state.enteringLibrary || $('delete-modal').open) return;
   state.importing = true;
   try {
+    tickReadingTime();
     await flushState();
     const data = await window.litora.importBackup();
     if (data) {
@@ -2700,6 +2902,7 @@ function handleSidePanelClick(event) {
   if (event.target.id === 'delete-book' && state.current) askDelete(state.current.id);
 }
 function setFullscreen() {
+  state.tracker?.capture();
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
   else document.exitFullscreen?.();
 }
@@ -2775,7 +2978,8 @@ function switchView(view) {
     catalog.refresh();
     catalog.focus();
   } else {
-    state.lastTick = Date.now();
+    resetReadingClock();
+    state.tracker?.cancel();
     renderLibrary();
     $('open-library').focus({preventScroll:true});
   }
@@ -2833,8 +3037,7 @@ async function showLibrary() {
   stopAutoScroll();
   state.epubNavigationQueue.invalidate();
   state.pdfJump = null;
-  state.searchSequence++;
-  state.searchQuery = '';
+  resetSearch();
   state.pendingTocNavigation = null;
   state.tocNavigationSequence++;
   if (state.progressSeekPointer != null) finishProgressSeek({pointerId:state.progressSeekPointer},false);
@@ -2957,7 +3160,7 @@ $('progress-track').addEventListener('pointermove', event => {
 $('progress-track').addEventListener('pointerup', event => finishProgressSeek(event));
 $('progress-track').addEventListener('pointercancel', event => finishProgressSeek(event, false));
 $('progress-track').addEventListener('keydown', event => {
-  if (!state.ready || !state.current) return;
+  if (!state.ready || !state.current || event.altKey || event.ctrlKey || event.metaKey) return;
   const current = Number(state.current.progress) || 0;
   const steps = { ArrowRight:.01, ArrowUp:.01, ArrowLeft:-.01, ArrowDown:-.01, PageDown:.1, PageUp:-.1 };
   if (Object.hasOwn(steps, event.key)) {
@@ -2984,6 +3187,19 @@ $('book-search').addEventListener('input',resetSearch);
 $('search-next').addEventListener('click',searchBook);
 $('export-backup').addEventListener('click',exportBackup);
 $('import-backup').addEventListener('click',importBackup);
+$('open-stats').addEventListener('click',()=>{
+  tickReadingTime();
+  stopAutoScroll();
+  showStats($('stats-modal'),state.books);
+});
+// Account for the last reading interval before a modal opens. The close
+// event is queued and can arrive after the next interaction, so use the
+// synchronous transition for both opening and resuming.
+document.addEventListener('beforetoggle',event=>{
+  if (!(event.target instanceof HTMLDialogElement)) return;
+  if (event.newState === 'open' && event.target !== $('stats-modal')) tickReadingTime();
+  else resetReadingClock();
+},true);
 $('show-data').addEventListener('click',()=>window.litora.showDataFolder().catch(err => toast(err.message)));
 let progressFrame = null;
 function updateHtmlScrollProgress() {
@@ -3001,10 +3217,16 @@ $('reader').addEventListener('click', event => {
   event.preventDefault();
   let id = a.getAttribute('href').slice(1);
   try { id = decodeURIComponent(id); } catch {}
-  const target = id && $('reader').querySelector('#' + CSS.escape(id));
-  target?.scrollIntoView?.({ block:'start', inline:'start' });
+  const target = id && ($('reader').querySelector('#' + CSS.escape(id)) ||
+    $('reader').querySelector('a[name="' + CSS.escape(id) + '"]'));
+  if (!target || !manualInput()) return;
+  const origin = captureJump();
+  target.scrollIntoView({ block:'start', inline:'start', behavior:'instant' });
+  const surface = getReaderScrollTarget();
+  if (origin && (origin.top !== surface.scrollTop || origin.left !== surface.scrollLeft)) jumps.record(origin);
 });
 async function seekReaderToProgress(progress) {
+  state.tracker?.cancel();
   if (!state.ready || !state.current) return;
   stopAutoScroll();
   const sequence = state.openSequence;
@@ -3140,6 +3362,7 @@ function wheelSettings() {
 }
 function manualInput(event) {
   if (readingPaused() || !state.ready || document.querySelector('dialog[open]')) return false;
+  state.tracker?.cancel();
   if (state.autoScrollActive) stopAutoScroll();
   if (!event) wheelMotion.reset();
   if (state.rendition) {
@@ -3162,6 +3385,7 @@ $('reader-viewport').addEventListener('touchstart', () => {
 }, { passive:true });
 $('bookmark-modal').addEventListener('close',()=>{ state.editingNote = null; if ($('bookmark-modal').returnValue !== 'save') { state.pendingSelection=null; state.pendingEpubSelection=null; } });
 async function moveReaderPage(direction) {
+  state.tracker?.cancel();
   if (state.rendition && state.isPageMode) await (direction > 0 ? state.rendition.next() : state.rendition.prev());
   else {
     const target = getReaderScrollTarget();
@@ -3219,6 +3443,7 @@ function stopAutoScroll() {
 }
 function startAutoScroll() {
   if (!state.ready || !state.current) return;
+  state.tracker?.cancel();
   stopAutoScroll();
   const generation = state.autoScrollGeneration;
   state.autoScrollActive = true;
@@ -3269,6 +3494,13 @@ function handleReaderKey(event) {
     return;
   }
   const target = event.target;
+  if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+      ['ArrowLeft','ArrowRight'].includes(event.key) && state.ready &&
+      !target?.closest?.('input,textarea,select,[contenteditable=true]')) {
+    event.preventDefault();
+    if (!event.repeat) void jumps.go(event.key==='ArrowRight');
+    return;
+  }
   const typing = target instanceof HTMLElement && target.isContentEditable;
   const nativeControl = target instanceof Element && target.closest(
     'button,a,input,textarea,select,summary,[role="button"],[role="link"],[role="menuitem"],[role="slider"]'
@@ -3287,16 +3519,16 @@ function handleReaderKey(event) {
   if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
     if (state.rendition && state.isPageMode) {
       event.preventDefault();
-      if (state.autoScrollActive) stopAutoScroll();
+      manualInput();
       void (event.key === 'ArrowRight' ? state.rendition.next() : state.rendition.prev()).then(saveProgress);
     } else if (state.isPageMode) {
       event.preventDefault();
-      if (state.autoScrollActive) stopAutoScroll();
+      manualInput();
       scrollReaderBy(event.key === 'ArrowRight' ? $('reader').clientWidth : -$('reader').clientWidth, 0);
       saveProgress();
     } else if (['pdf','cbz'].includes(state.currentFormat)) {
       event.preventDefault();
-      if (state.autoScrollActive) stopAutoScroll();
+      manualInput();
       scrollReaderBy(0, (event.key === 'ArrowRight' ? 1 : -1) * $('reader-viewport').clientHeight * .85);
       saveProgress();
     }
@@ -3329,17 +3561,18 @@ async function init() {
     setUndo(data.undo);
     state.settings = { ...DEFAULTS, ...(data.settings || {}) };
     await window.litora.rendererReady();
-    $('about-version').textContent = data.version || '1.12.1';
+    if (data.version) $('about-version').textContent = data.version;
     applySettings();
     updateHeader();
     $('open-library').disabled = false;
     const last = [...state.books].sort((a,b)=>(b.lastRead||0)-(a.lastRead||0))[0];
     if (last) await openBook(last.id);
     else { renderLibrary(); showWelcome(); }
-    state.lastTick = Date.now();
+    resetReadingClock();
     setInterval(tickReadingTime,30000);
-    window.addEventListener('blur', () => { tickReadingTime(true); state.lastTick = Date.now(); });
-    window.addEventListener('focus', () => { state.lastTick = Date.now(); });
+    window.addEventListener('blur', () => tickReadingTime(true));
+    window.addEventListener('focus', () => tickReadingTime());
+    document.addEventListener('visibilitychange', () => tickReadingTime(document.hidden));
   } catch (err) {
     console.error(err);
     toast('Не удалось загрузить библиотеку');

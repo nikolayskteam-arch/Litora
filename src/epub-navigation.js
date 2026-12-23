@@ -86,6 +86,17 @@ function spineIndex(book, items) {
   return index;
 }
 
+// Unlike the TOC, a footnote is relative to the chapter containing the link.
+export function resolveEpubLink(book,section,href) {
+  const link = splitHref(href);
+  if (!link || link.cfi) return link?.cfi || null;
+  if (!link.resource) return section.href + link.fragment;
+  const base = safeBookResolve(book,section.href) || normalizeEpubPath(section.href);
+  const target = resolveRelativePath(base.slice(0,base.lastIndexOf('/')+1),link.resource);
+  const match = spineIndex(book,book.spine.spineItems).exact.get(target);
+  return match ? match.href + link.fragment : null;
+}
+
 function splitHref(href) {
   const raw = String(href || '').trim();
   if (!raw) return null;

@@ -1,3 +1,4 @@
+import { mobiFixture, checkFullscreen } from './reading-place-smoke.mjs';
 // Run after npm run build. Input goes through Playwright, never dispatchEvent.
 // Compare the measured visual displacement with the requested distance.
 import assert from 'node:assert/strict';
@@ -12,6 +13,7 @@ import { fixtures, pdf } from './wheel-books.mjs';
 const engine = process.argv[2];
 assert.ok(['chrome', 'electron'].includes(engine));
 const data = await fixtures();
+data.mobi = mobiFixture('<h2>Глава 1</h2>'+'<p>Проверка колёсика в MOBI.</p>'.repeat(220));
 const dir = await mkdtemp(join(tmpdir(), 'litora-wheel-'));
 let app;
 const failures = [];
@@ -215,6 +217,14 @@ async function run(page) {
     await page.waitForFunction(() => !document.querySelector('#auto-scroll-toggle').disabled &&
       document.querySelector('#toast').textContent.startsWith('Открыта книга'));
     if (format === 'epub') await page.waitForSelector('.epub-container iframe');
+    if (format === 'mobi') {
+      await page.waitForSelector('#reader .chapter-content p');
+      assert.equal(await page.textContent('#book-title'),'Книга MOBI');
+    }
+    if (engine === 'electron' && ['epub','mobi'].includes(format)) {
+      await page.waitForFunction(() => document.getElementById('toast').textContent.startsWith('Открыта книга:'));
+      await checkFullscreen(page,format);
+    }
     for (const speed of [0.75, 1, 1.5, 2]) {
       const before = await settings(page, speed);
       if (speed === 0.75) console.log('INITIAL', engine, format, before);
