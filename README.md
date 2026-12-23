@@ -6,7 +6,7 @@
 
 Читайте или не читайте — мне похуй. Я читаю.
 
-**[Скачать Litora 1.12.1 для Windows x64](https://github.com/nikolayskteam-arch/Litora/releases/download/v1.12.1/Litora-1.12.1-x64-Portable.exe)** · [Все версии](https://github.com/nikolayskteam-arch/Litora/releases)
+**[Скачать Litora 1.14.0 для Windows x64](https://github.com/nikolayskteam-arch/Litora/releases/download/v1.14.0/Litora-1.14.0-x64-Portable.exe)** · [Все версии](https://github.com/nikolayskteam-arch/Litora/releases)
 
 Устанавливать ничего не надо. Положите `EXE` в отдельную папку, запустите и нажмите **Ctrl + O**, чтобы выбрать книги.
 
