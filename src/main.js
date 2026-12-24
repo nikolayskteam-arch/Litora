@@ -37,7 +37,6 @@ const state = {
 const DEFAULTS = { theme: 'dark', fontFamily: 'Georgia', fontSize: 19, lineHeight: 1.8, textWidth: 820, readingMode: 'continuous', scrollSpeed: 1, smoothScrolling: true, autoScrollSpeed: 60 };
 const MAX_CBZ_EXPANDED = 1_000_000_000;
 const MAX_CBZ_PAGE = 100_000_000;
-const COLORS = ['#f3d77a','#a8d7b4','#a9c8f4','#e8b3c5','#c5b2ed'];
 
 function toast(message) {
   const el = $('toast');
@@ -177,7 +176,17 @@ function updateProgress(progress = null) {
   }
   const duration = formatDuration(state.current.readingSeconds);
   if ($('progress-time').textContent !== duration) $('progress-time').textContent = duration;
-  const count = (state.current.bookmarks || []).length + ' закладок';
+  if (state.activePanel === 'details') {
+    const panel = $('side-panel');
+    for (const [key, value] of [['progress',pct + '%'], ['time',duration]]) {
+      const field = panel.querySelector(`[data-detail="${key}"]`);
+      if (field && field.textContent !== value) field.textContent = value;
+    }
+  }
+  const n = state.current.bookmarks?.length || 0;
+  const unit = n%100 >= 11 && n%100 <= 14 ? 'закладок' :
+    n%10 === 1 ? 'закладка' : n%10 >= 2 && n%10 <= 4 ? 'закладки' : 'закладок';
+  const count = n + ' ' + unit;
   if (!state.searchQuery && $('footer-status').textContent !== count) $('footer-status').textContent = count;
 }
 function updateAutoScrollButton() {
@@ -195,6 +204,7 @@ function selectChapter(index, force = false) {
   const item = state.currentToc?.[index];
   if (!item || (!force && index === state.currentTocIndex)) return;
   const previousIndex = state.currentTocIndex;
+  if (previousIndex >= 0 && index !== previousIndex) clearEpubSelection();
   state.currentTocIndex = index;
   const chapter = $('current-chapter');
   chapter.hidden = state.currentToc.length < 2 && !item.element && !item.href;
@@ -257,11 +267,13 @@ function renderSidePanel() {
     return;
   }
   const words = state.currentWordCount || 0;
+  const wordLabel = book.format === 'epub' ? '<span class="detail-words">Количество слов не подсчитано</span>' :
+    `<span class="detail-words">${words.toLocaleString('ru-RU')}</span> слов`;
   const mins = words ? Math.max(1, Math.ceil(words/220)) : 0;
   el.innerHTML = `
-    <div class="detail-card"><strong>${escapeHtml(book.title || book.name)}</strong><p>${escapeHtml(book.author || 'Автор не указан')}<br>${formatLabel(book.format)} · <span class="detail-words">${words.toLocaleString('ru-RU')}</span> слов</p></div>
-    <div class="detail-stat"><span>Прогресс</span><b>${Math.round((book.progress||0)*100)}%</b></div>
-    <div class="detail-stat"><span>Время чтения</span><b>${formatDuration(book.readingSeconds)}</b></div>
+    <div class="detail-card"><strong>${escapeHtml(book.title || book.name)}</strong><p>${escapeHtml(book.author || 'Автор не указан')}<br>${formatLabel(book.format)} · ${wordLabel}</p></div>
+    <div class="detail-stat"><span>Прогресс</span><b data-detail="progress">${Math.round((book.progress||0)*100)}%</b></div>
+    <div class="detail-stat"><span>Время чтения</span><b data-detail="time">${formatDuration(book.readingSeconds)}</b></div>
     <div class="detail-stat"><span>Закладки</span><b>${(book.bookmarks||[]).length}</b></div>
     <div class="detail-stat"><span>Примерное время</span><b class="detail-minutes">${mins ? `${mins} мин` : '—'}</b></div>
     <div class="detail-card">
@@ -269,7 +281,7 @@ function renderSidePanel() {
       <select id="book-status"><option value="unread">В планах</option><option value="reading">Читаю</option><option value="finished">Прочитана</option></select>
       <div style="height:9px"></div>
       <label class="field-label" for="book-collection">Коллекция</label>
-      <input id="book-collection" value="${escapeHtml(book.collection || '')}" placeholder="Например, Фантастика">
+      <input id="book-collection" maxlength="80" value="${escapeHtml(book.collection || '')}" placeholder="Например, Фантастика">
     </div>
     <div class="detail-stat"><button class="quiet-button" id="toggle-favorite">${book.favorite ? '★ Убрать из избранного' : '☆ В избранное'}</button><button class="quiet-button" id="delete-book">Удалить книгу</button></div>`;
   $('book-status').value = book.status || 'unread';
@@ -302,7 +314,6 @@ function resetReader() {
   state.pdfPageStates.clear();
   for (const url of state.objectUrls || []) URL.revokeObjectURL(url);
   state.objectUrls = [];
-  state.pendingEpubSelection = null;
   state.resolveEpubRenditionReady?.(false);
   state.resolveEpubRenditionReady = null;
   state.epubRenditionReady = null;
@@ -326,6 +337,7 @@ function resetReader() {
   if (state.cbzScrollHandler) $('reader-viewport').removeEventListener('scroll', state.cbzScrollHandler);
   state.cbzScrollHandler = null;
   state.cbzLoads = new Map();
+  state.comicPages = null;
   state.rendition = null;
   state.epub = null;
   if (state.pdfLoading) void state.pdfLoading.destroy().catch(console.warn);
@@ -341,9 +353,7 @@ function resetReader() {
   state.currentWordCount = 0;
   state.currentFormat = '';
   state.isPageMode = false;
-  state.pendingSelection = null;
-  state.pendingEpubSelection = null;
-  $('selection-bar').classList.remove('show');
+  clearPendingSelection();
   clearSelectionHighlights();
 }
 function showWelcome() {
@@ -450,7 +460,24 @@ function findQuoteRange(root, bookmark, index = textIndex(root)) {
     || findAnchorMatch(full, bookmark.quote);
   return match ? rangeFromOffsets(root, match.start, match.end, index) : null;
 }
+// Keep a separate range for each rendered PDF page. Evicting a layer then
+// cannot collapse or move the highlight on the neighbouring page.
+function pdfSpanRange(mark, page) {
+  if (!page?.textLayerRendered || page.number < mark.page || page.number > mark.endPage) return null;
+  const index = textIndex(page.wrapper);
+  const start = page.number === mark.page ? mark.start : 0;
+  const end = page.number === mark.endPage ? mark.end : index.text.length;
+  if (start == null || end == null || start >= end || end > index.text.length) return null;
+  return rangeFromOffsets(page.wrapper,start,end,index);
+}
+function highlightPdfSpan(mark) {
+  for (let n=mark.page; n<=Math.min(mark.endPage,state.pdf.numPages); n++) {
+    const range = pdfSpanRange(mark,state.pdfPageStates.get(n));
+    if (range) highlightRange(range,mark.color);
+  }
+}
 function bookmarkRange(bm, indexes = new Map()) {
+  if (bm.endPage && state.pdf) return pdfSpanRange(bm,state.pdfPageStates.get(bm.page));
   const root = $('reader');
   const page = bm.page && state.currentFormat === 'pdf' ? root.querySelector(`[data-page="${bm.page}"]`) : null;
   const scope = page || root;
@@ -463,10 +490,18 @@ function restoreHtmlHighlights() {
   const indexes = new Map();
   for (const bm of state.current.bookmarks || []) {
     if (bm.start == null && !bm.quote) continue;
+    if (bm.endPage && state.pdf) { highlightPdfSpan(bm); continue; }
     if (bm.page && state.pdf && !state.pdfPageStates.get(bm.page)?.textLayerRendered) continue;
     const range = bookmarkRange(bm, indexes);
     if (range) highlightRange(range,bm.color);
   }
+}
+function clearPendingSelection() {
+  state.pendingSelection = state.pendingEpubSelection = null;
+  $('selection-bar').classList.remove('show');
+}
+function clearEpubSelection() {
+  if (state.pendingEpubSelection && !$('bookmark-modal').open) clearPendingSelection();
 }
 function onSelectionChange() {
   if (readingPaused()) return;
@@ -481,26 +516,24 @@ function onSelectionChange() {
   const range = selection.getRangeAt(0);
   const root = $('reader');
   if (!root.contains(range.commonAncestorContainer)) { $('selection-bar').classList.remove('show'); return; }
-  let anchor = {};
-  if (state.currentFormat === 'epub' && state.pendingEpubSelection?.quote === text) anchor = { ...state.pendingEpubSelection };
-  else {
-    const rawQuote = range.toString();
-    const pageElement = range.startContainer.parentElement?.closest('.pdf-page');
-    const anchorRoot = pageElement?.contains(range.endContainer) ? pageElement : root;
-    const index = textIndex(anchorRoot);
-    const rawStart = textOffset(anchorRoot,range.startContainer,range.startOffset,index);
-    const rawEnd = textOffset(anchorRoot,range.endContainer,range.endOffset,index);
-    const leadingTrim = rawQuote.length - rawQuote.trimStart().length;
-    const trailingTrim = rawQuote.length - rawQuote.trimEnd().length;
-    const start = rawStart == null ? null : rawStart + leadingTrim;
-    const end = rawEnd == null ? null : Math.max(start ?? 0, rawEnd - trailingTrim);
-    const allText = index.text;
-    const page = anchorRoot === root ? null : Number(pageElement.dataset.page);
-    anchor = { start, end, page:Number.isFinite(page) ? page : null,
-      prefix: start == null ? '' : allText.slice(Math.max(0,start-80),start),
-      suffix: end == null ? '' : allText.slice(end,end+80) };
-  }
-  state.pendingSelection = { quote:text, ...anchor };
+  const first = range.startContainer.parentElement?.closest('.pdf-page');
+  const last = range.endContainer.parentElement?.closest('.pdf-page');
+  const startRoot = first && last ? first : root;
+  const endRoot = first && last ? last : root;
+  const firstIndex = textIndex(startRoot);
+  const lastIndex = startRoot === endRoot ? firstIndex : textIndex(endRoot);
+  const rawStart = textOffset(startRoot,range.startContainer,range.startOffset,firstIndex);
+  const rawEnd = textOffset(endRoot,range.endContainer,range.endOffset,lastIndex);
+  const rawQuote = range.toString();
+  const start = rawStart == null ? null : rawStart + rawQuote.length - rawQuote.trimStart().length;
+  const end = rawEnd == null ? null : Math.max(0, rawEnd - (rawQuote.length - rawQuote.trimEnd().length));
+  state.pendingSelection = {
+    quote:text, start, end,
+    page:startRoot === root ? null : Number(first.dataset.page),
+    endPage:endRoot === startRoot ? null : Number(last.dataset.page),
+    prefix:start == null ? '' : firstIndex.text.slice(Math.max(0,start-80),start),
+    suffix:end == null ? '' : lastIndex.text.slice(end,end+80)
+  };
   $('selection-preview').textContent = text.slice(0,220);
   $('selection-bar').classList.add('show');
 }
@@ -521,6 +554,7 @@ function openBookmarkDialog() {
   $('bookmark-modal').showModal();
 }
 async function saveBookmark() {
+  if ($('bookmark-confirm').disabled) return;
   if (state.editingNote) {
     await saveBookmarkNote(state.editingNote);
     return;
@@ -541,7 +575,7 @@ async function saveBookmark() {
     toast('Заметка слишком длинная. Максимум — 8 000 символов.');
     return;
   }
-  const previousBookmarks = [...(book.bookmarks || [])];
+  const previousBookmarks = book.bookmarks || [];
   const bm = {
     id: makeId(),
     quote: pending.quote,
@@ -551,40 +585,44 @@ async function saveBookmark() {
     start: Number.isFinite(pending.start) ? pending.start : null,
     end: Number.isFinite(pending.end) ? pending.end : null,
     page: Number.isFinite(pending.page) ? pending.page : null,
+    ...(pending.endPage ? {endPage:pending.endPage} : {}),
     chapterTitle: pending.chapterTitle || '',
     note,
     tag: $('bookmark-tag').value,
     color: state.selectedColor,
     createdAt: Date.now()
   };
-  book.bookmarks = book.bookmarks || [];
-  book.bookmarks.unshift(bm);
+  // The dialog owns the draft until the store acknowledges this revision.
+  book.bookmarks = [bm, ...previousBookmarks];
+  $('bookmark-error').textContent = '';
+  $('bookmark-form').inert = true;
+  $('bookmark-confirm').disabled = true;
+  try {
+    await flushState(book);
+  } catch (err) {
+    book.bookmarks = previousBookmarks;
+    $('bookmark-error').textContent = err.message || 'Не удалось сохранить закладку';
+    updateProgress();
+    return;
+  } finally {
+    $('bookmark-form').inert = false;
+    $('bookmark-confirm').disabled = false;
+  }
+  $('bookmark-modal').close('save');
+  if (state.current !== book) return;
+  clearPendingSelection();
+  window.getSelection()?.removeAllRanges();
   if (bm.cfi && state.rendition) addEpubAnnotation(bm);
+  else if (bm.endPage && state.pdf) highlightPdfSpan(bm);
   else {
     const range = bookmarkRange(bm);
     if (range) highlightRange(range,bm.color);
   }
-  state.pendingSelection = null;
-  state.pendingEpubSelection = null;
-  $('selection-bar').classList.remove('show');
-  window.getSelection()?.removeAllRanges();
-  $('bookmark-modal').close();
   renderSidePanel();
   updateProgress();
-  try {
-    await flushState();
-    toast('Закладка сохранена');
-  } catch (err) {
-    book.bookmarks = previousBookmarks;
-    if (bm.cfi && state.rendition) {
-      try { state.rendition.annotations.remove(bm.cfi, 'highlight'); } catch {}
-      for (const existing of previousBookmarks) if (existing.cfi) addEpubAnnotation(existing);
-    }
-    restoreHtmlHighlights();
-    renderSidePanel();
-    toast(err.message || 'Не удалось сохранить закладку');
-  }
+  toast('Закладка сохранена');
 }
+
 function addEpubAnnotation(bm) {
   if (!state.rendition || !bm.cfi) return;
   try {
@@ -639,7 +677,7 @@ async function jumpToBookmark(id) {
     const request = state.pdfJump = { page };
     try {
       await renderPdfTextLayer(bm.page);
-    } catch (error) {
+    } catch {
       if (sequence === state.openSequence && request === state.pdfJump) {
         state.pdfJump = null;
         toast('Не удалось загрузить страницу PDF');
@@ -676,6 +714,7 @@ function deleteBookmark(id) {
   toast('Закладка удалена');
 }
 function configureBookmarkDialog(bookmark) {
+  $('bookmark-modal').returnValue = '';
   state.editingNote = bookmark;
   $('bookmark-title').textContent = bookmark ? 'Изменить заметку' : 'Сохранить закладку';
   $('bookmark-fields').classList.toggle('hidden', Boolean(bookmark));
@@ -722,6 +761,12 @@ async function saveBookmarkNote(bookmark) {
 function escapeTextToHtml(text) {
   return String(text).split(/\r?\n\s*\r?\n/).map(p => `<p>${escapeHtml(p.trim()).replace(/\r?\n/g,'<br>')}</p>`).join('');
 }
+function fb2Title(element) {
+  if (!element) return '';
+  const parts = [...element.children].filter(child => child.localName === 'p');
+  return parts.length ? parts.map(part => part.textContent.trim()).filter(Boolean).join(' ')
+    : element.textContent.trim();
+}
 function fb2NodeToHtml(node, images) {
   if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) return escapeHtml(node.nodeValue);
   if (node.nodeType !== Node.ELEMENT_NODE) return '';
@@ -759,7 +804,7 @@ function parseFb2(bytes) {
   const chapters = [];
   function addSection(section, fallbackTitle) {
     const titleEl = Array.from(section.children).find(el => el.localName === 'title');
-    const title = titleEl?.textContent?.trim() || fallbackTitle;
+    const title = fb2Title(titleEl) || fallbackTitle;
     const content = [...section.childNodes].filter(n => n !== titleEl);
     const html = content.map(n => fb2NodeToHtml(n, images)).join('');
     if (html.trim() || titleEl) chapters.push({ title, html, id: section.getAttribute('id') });
@@ -1047,20 +1092,23 @@ async function openEpub(bytes, bookRecord, sequence) {
     if (sequence === state.openSequence) attachEpubWheelForwarding(rendition, view,
       wheelSettings, event => sequence === state.openSequence && manualInput(event), wheelMotion);
   });
-  rendition.on('removed', (_section, view) => detachEpubWheelForwarding(view));
+  rendition.on('removed', (_section, view) => {
+    if (state.pendingEpubSelection === view.contents?.document) clearEpubSelection();
+    detachEpubWheelForwarding(view);
+  });
   rendition.on('displayerror', error => console.error('Litora EPUB display error', error));
   updateReadingMode();
   applyEpubTheme();
   rendition.on('keydown', event => { if (sequence === state.openSequence) handleReaderKey(event); });
   rendition.on('selected',(cfiRange,contents)=>{
-    if (sequence !== state.openSequence || readingPaused()) return;
+    if (sequence !== state.openSequence || readingPaused() || $('bookmark-modal').open) return;
     const selection = contents.window.getSelection();
     const quote = selection?.toString()?.trim();
     if (!quote) return;
     const range = selection.getRangeAt(0);
     const prefix = range.startContainer.textContent?.slice(Math.max(0,range.startOffset-60),range.startOffset) || '';
     const suffix = range.endContainer.textContent?.slice(range.endOffset,range.endOffset+60) || '';
-    state.pendingEpubSelection = { quote, cfi:cfiRange, prefix, suffix, chapterTitle: contents.document.title || '' };
+    state.pendingEpubSelection = contents.document;
     state.pendingSelection = { quote, cfi:cfiRange, prefix, suffix, chapterTitle:contents.document.title || '' };
     $('selection-preview').textContent = quote.slice(0,220);
     $('selection-bar').classList.add('show');
@@ -1241,16 +1289,16 @@ async function indexPdf(sequence) {
   }
 }
 
-function pdfAnchor() {
+function pageAnchor(count, elementAt) {
   const container = $('reader-viewport');
   const top = container.getBoundingClientRect().top;
-  let low = 1, high = state.pdf.numPages;
+  let low = 1, high = count;
   while (low < high) {
     const mid = Math.floor((low+high)/2);
-    if (state.pdfPageStates.get(mid).wrapper.getBoundingClientRect().bottom <= top) low = mid+1;
+    if (elementAt(mid).getBoundingClientRect().bottom <= top) low = mid+1;
     else high = mid;
   }
-  const rect = state.pdfPageStates.get(low).wrapper.getBoundingClientRect();
+  const rect = elementAt(low).getBoundingClientRect();
   return { page:low, fraction:(top - rect.top) / Math.max(1,rect.height) };
 }
 
@@ -1329,6 +1377,11 @@ async function renderPdfTextLayer(pageNumber, textContent = null) {
     if (state.ready) {
       let index;
       for (const mark of state.current.bookmarks || []) {
+        if (mark.endPage) {
+          const range = pdfSpanRange(mark,pageState);
+          if (range) highlightRange(range,mark.color);
+          continue;
+        }
         if (mark.page !== pageNumber) continue;
         index ||= textIndex(pageState.wrapper);
         const range = findQuoteRange(pageState.wrapper, mark, index);
@@ -1514,6 +1567,19 @@ async function openCbz(bytes, sequence) {
   }
 
   $('reader').append(fragment);
+  state.comicPages = shells;
+  // Measure only the saved page and the neighbours that can resize above
+  // it. Start observers after restoration, so they cannot unload them early.
+  const resume = state.current.cbzAnchor?.page;
+  if (shells[resume - 1]) {
+    const nearby = shells.slice(Math.max(0, resume - 4),resume + 1);
+    await Promise.all(nearby.map(item => {
+      item.shell.dataset.visible = 'true';
+      item.image.loading = 'eager';
+      return loadPage(item.file,item.image,item.shell,item.index);
+    }));
+    if (sequence !== state.openSequence) return;
+  }
   const updateVisiblePages = () => {
     if (sequence !== state.openSequence) return;
     const viewportRect = $('reader-viewport').getBoundingClientRect();
@@ -1537,11 +1603,10 @@ async function openCbz(bytes, sequence) {
         else unloadPage(item.image);
       }
     }, { root:$('reader-viewport'), rootMargin:'900px 0px' });
-    for (const item of shells) state.cbzObserver.observe(item.shell);
+
   } else {
     state.cbzScrollHandler = updateVisiblePages;
     $('reader-viewport').addEventListener('scroll', state.cbzScrollHandler, { passive:true });
-    updateVisiblePages();
   }
 
   state.currentToc = files.map((_, index) => ({ label: `Страница ${index + 1}`, index }));
@@ -1595,7 +1660,7 @@ async function openNonEpub(bytes, bookRecord, sequence) {
       const section = makeChapter(ch.title, ch.html);
       if (ch.id) section.id = 'fb2-' + ch.id;
       for (const heading of section.querySelectorAll('.chapter-heading, section > h3')) {
-        state.currentToc.push({ label: heading.textContent.trim(), element: heading });
+        state.currentToc.push({ label: fb2Title(heading), element: heading });
       }
     }
     state.currentWordCount = countWords($('reader').innerText);
@@ -1696,6 +1761,9 @@ async function openBook(id) {
       await new Promise(resolve => requestAnimationFrame(resolve));
       if (sequence !== state.openSequence) return;
       restoreReaderPosition(record);
+      if (state.cbzObserver) {
+        for (const {shell} of state.comicPages) state.cbzObserver.observe(shell);
+      } else state.cbzScrollHandler?.();
       // Start observation at the restored position. Otherwise PDF.js can
       // start drawing the first pages before a saved page near the end.
       if (state.pdfObserver) {
@@ -1703,7 +1771,7 @@ async function openBook(id) {
       }
     }
     record.lastRead = Date.now();
-    if (!record.status || record.status === 'unread') record.status = 'reading';
+    if (!record.status || (record.status === 'unread' && !record.manualUnread)) record.status = 'reading';
     state.ready = true;
     if (record.format === 'pdf') void indexPdf(sequence).catch(error => console.warn('PDF indexing',error));
     resetReadingClock();
@@ -1735,10 +1803,12 @@ async function openBook(id) {
 }
 function restoreReaderPosition(record) {
   const viewport = $('reader-viewport');
-  const savedPage = state.pdf && state.pdfPageStates.get(record.pdfAnchor?.page);
+  const anchor = state.pdf ? record.pdfAnchor : record.cbzAnchor;
+  const savedPage = state.pdf ? state.pdfPageStates.get(anchor?.page)?.wrapper
+    : state.comicPages?.[anchor?.page - 1]?.shell;
   if (savedPage) {
-    const rect = savedPage.wrapper.getBoundingClientRect();
-    const delta = rect.top - viewport.getBoundingClientRect().top + rect.height * record.pdfAnchor.fraction;
+    const rect = savedPage.getBoundingClientRect();
+    const delta = rect.top - viewport.getBoundingClientRect().top + rect.height * anchor.fraction;
     viewport.scrollBy({top:delta, behavior:'instant'});
     return;
   }
@@ -1768,9 +1838,18 @@ function saveProgress() {
   } else {
     const viewport = $('reader-viewport');
     const max = Math.max(1,viewport.scrollHeight - viewport.clientHeight);
-    if (state.pdf) state.current.pdfAnchor = pdfAnchor();
+    if (state.pdf) state.current.pdfAnchor = pageAnchor(state.pdf.numPages,n=>state.pdfPageStates.get(n).wrapper);
     state.current.position = viewport.scrollTop;
     state.current.progress = Math.max(0,Math.min(1,viewport.scrollTop/max));
+    if (state.comicPages) {
+      // Lazy image dimensions change the total pixel height. Use page units
+      // for both the displayed percentage and the progress slider.
+      const pages = state.comicPages;
+      const anchor = pageAnchor(pages.length,n=>pages[n-1].shell);
+      state.current.cbzAnchor = anchor;
+      const position = (anchor.page - 1 + Math.max(0,anchor.fraction)) / pages.length;
+      state.current.progress = viewport.scrollTop >= max - 1 && viewport.scrollTop > 0 ? 1 : position;
+    }
   }
   state.current.lastRead = Date.now();
   updateProgress();
@@ -2472,6 +2551,9 @@ function attachBookLinks(view,sequence) {
   const doc = view.contents?.document;
   if (!doc) return;
   listenHistoryMouse(doc);
+  doc.addEventListener('selectionchange', () => {
+    if (state.pendingEpubSelection === doc && doc.getSelection()?.isCollapsed) clearEpubSelection();
+  });
   // Handle spine links before epub.js can also navigate via its onclick.
   doc.addEventListener('click', event => {
     if (sequence!==state.openSequence || !state.ready || readingPaused()) return;
@@ -2491,6 +2573,7 @@ async function openTocItem(index, link = null) {
   const item = link ? {href:link} : state.currentToc?.[index];
   if (!item) return;
   stopAutoScroll();
+  clearEpubSelection();
   console.info('Litora: TOC click received', {
     index, format: state.currentFormat, href: item.href,
     renditionReady: Boolean(state.rendition)
@@ -2550,7 +2633,7 @@ async function openTocItem(index, link = null) {
     if (state.currentFormat === 'pdf' && item.page) {
       target = state.pdfPageStates.get(item.page)?.wrapper;
     } else if (state.currentFormat === 'cbz' && item.index != null) {
-      target = $('reader').querySelectorAll('.comic-page-shell')[item.index] || null;
+      target = state.comicPages?.[item.index]?.shell || null;
     } else if (item.index != null) {
       target = $('reader').querySelectorAll('.chapter')[item.index] || null;
     }
@@ -2689,7 +2772,7 @@ async function searchBook() {
           const prefix = range.startContainer.textContent?.slice(Math.max(0,range.startOffset-60),range.startOffset) || '';
           const suffix = range.endContainer.textContent?.slice(range.endOffset,range.endOffset+60) || '';
           const chapterTitle = range.startContainer.ownerDocument.title || '';
-          state.pendingEpubSelection = { quote, cfi:hit, prefix, suffix, chapterTitle };
+          state.pendingEpubSelection = range.startContainer.ownerDocument;
           state.pendingSelection = { quote, cfi:hit, prefix, suffix, chapterTitle };
           $('selection-preview').textContent = quote.slice(0,220);
           $('selection-bar').classList.add('show');
@@ -2710,12 +2793,21 @@ async function searchBook() {
     if (state.searchBusy === sequence) state.searchBusy = null;
   }
 }
+function applyReaderLayout() {
+  const tracker = state.tracker;
+  const place = tracker?.snapshot();
+  applySettings();
+  if (!state.ready || !state.current) return;
+  if (place) tracker.reflow(place);
+  else if (!state.epub) restoreReaderPosition(state.current);
+  if (!state.epub) saveProgress();
+}
 function changeFont(delta) {
   if (!state.current) return;
   const s = currentSettings();
   s.fontSize = Math.max(14,Math.min(34,s.fontSize+delta));
   state.current.settings = { ...state.current.settings, fontSize: s.fontSize };
-  applySettings();
+  applyReaderLayout();
   persistState();
 }
 function saveSettingsFromDialog() {
@@ -2742,9 +2834,9 @@ function saveSettingsFromDialog() {
   }
   if (state.current) state.current.settings = local;
   const layout = ['fontFamily','fontSize','lineHeight','textWidth','readingMode'].some(k => previous[k] !== next[k]);
-  if (layout || previous.theme !== next.theme) applySettings();
+  if (layout) applyReaderLayout();
+  else if (previous.theme !== next.theme) applySettings();
   else document.body.classList.toggle('smooth-scroll', useMotion());
-  if (layout && state.current && state.ready && !state.epub) restoreReaderPosition(state.current);
   persistState();
   $('settings-modal').close();
 }
@@ -2936,7 +3028,7 @@ function openSettings() {
 }
 function handleMenuAction(action) {
   if (action === 'prepare-close') { void prepareClose(); return; }
-  if ($('delete-modal').open || state.mutating) return;
+  if (document.querySelector('dialog[open]') || state.mutating) return;
   if (action === 'open-books') pickBooks();
   if (action === 'export-backup') exportBackup();
   if (action === 'import-backup') importBackup();
@@ -3133,11 +3225,20 @@ document.querySelectorAll('.side-tab').forEach(btn=>btn.addEventListener('click'
 $('side-panel').addEventListener('click',handleSidePanelClick);
 $('side-panel').addEventListener('change',event=>{
   if (!state.current) return;
-  if (event.target.id === 'book-status') { state.current.status = event.target.value; persistState(); }
-  if (event.target.id === 'book-collection') { state.current.collection = event.target.value; persistState(); }
+  if (event.target.id === 'book-status') {
+    state.current.status = event.target.value;
+    state.current.manualUnread = event.target.value === 'unread';
+    persistState();
+  }
+});
+$('side-panel').addEventListener('input',event=>{
+  if (state.current && event.target.id === 'book-collection') {
+    state.current.collection = event.target.value;
+    persistState();
+  }
 });
 $('selection-save').addEventListener('click',openBookmarkDialog);
-$('selection-close').addEventListener('click',()=>{$('selection-bar').classList.remove('show');state.pendingSelection=null;state.pendingEpubSelection=null;});
+$('selection-close').addEventListener('click',clearPendingSelection);
 $('bookmark-confirm').addEventListener('click',event=>{event.preventDefault();saveBookmark();});
 document.querySelectorAll('.color-pick').forEach(btn=>btn.addEventListener('click',()=>{
   state.selectedColor = btn.dataset.color;
@@ -3197,6 +3298,7 @@ $('open-stats').addEventListener('click',()=>{
 // synchronous transition for both opening and resuming.
 document.addEventListener('beforetoggle',event=>{
   if (!(event.target instanceof HTMLDialogElement)) return;
+  if (event.newState === 'open') stopAutoScroll();
   if (event.newState === 'open' && event.target !== $('stats-modal')) tickReadingTime();
   else resetReadingClock();
 },true);
@@ -3299,9 +3401,16 @@ async function seekReaderToProgress(progress) {
       const target = state.isPageMode ? $('reader') : $('reader-viewport');
       const horizontal = state.isPageMode;
       const maximum = horizontal ? Math.max(0, target.scrollWidth - target.clientWidth) : Math.max(0, target.scrollHeight - target.clientHeight);
+      let top = horizontal ? target.scrollTop : maximum * value;
+      if (state.comicPages && value > 0 && value < 1) {
+        const offset = value * state.comicPages.length;
+        const index = Math.floor(offset);
+        const rect = state.comicPages[index].shell.getBoundingClientRect();
+        top = target.scrollTop + rect.top - target.getBoundingClientRect().top + (offset-index)*rect.height;
+      }
       target.scrollTo({
         left:horizontal ? maximum * value : target.scrollLeft,
-        top:horizontal ? target.scrollTop : maximum * value,
+        top,
         behavior
       });
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -3383,7 +3492,14 @@ $('reader-viewport').addEventListener('pointerdown', () => {
 $('reader-viewport').addEventListener('touchstart', () => {
   manualInput();
 }, { passive:true });
-$('bookmark-modal').addEventListener('close',()=>{ state.editingNote = null; if ($('bookmark-modal').returnValue !== 'save') { state.pendingSelection=null; state.pendingEpubSelection=null; } });
+$('bookmark-modal').addEventListener('cancel',event=>{
+  if ($('bookmark-confirm').disabled) event.preventDefault();
+});
+$('bookmark-modal').addEventListener('close',()=>{
+  if ($('bookmark-modal').open) return;
+  state.editingNote = null;
+  clearPendingSelection();
+});
 async function moveReaderPage(direction) {
   state.tracker?.cancel();
   if (state.rendition && state.isPageMode) await (direction > 0 ? state.rendition.next() : state.rendition.prev());
@@ -3482,6 +3598,7 @@ function startAutoScroll() {
   updateAutoScrollButton();
 }
 function handleReaderKey(event) {
+  if (event.defaultPrevented) return;
   if (document.querySelector('dialog[open]') || state.enteringLibrary) return;
   if (state.view === 'library') {
     if (event.key === 'Escape') {

@@ -351,12 +351,49 @@ function createStore(root, options = {}) {
     return { zip, raw, incoming };
   }
 
+  // Only match unambiguous pairs from different libraries. Existing IDs
+  // always take precedence, even if a different edition has the same ID.
+  function importMatches(current, incoming) {
+    const local = new Map(current.books.map(b => [b.id,b]));
+    const incomingIds = new Set(incoming.books.map(b => b.id));
+    const key = b => b.format + ':' + b.sha256;
+    const byContent = new Map(), repeated = new Set(), seen = new Set();
+    for (const book of current.books) {
+      if (!book.sha256) continue;
+      const k = key(book);
+      if (byContent.has(k)) repeated.add(k);
+      byContent.set(k,book);
+    }
+    for (const book of incoming.books) {
+      const k = key(book);
+      if (seen.has(k)) repeated.add(k);
+      seen.add(k);
+    }
+    const conflicts = [], copies = new Map();
+    let mixedDates = false;
+    for (const book of incoming.books) {
+      let other = local.get(book.id);
+      if (other) conflicts.push(book.name);
+      else {
+        const k = key(book);
+        other = byContent.get(k);
+        if (!other || repeated.has(k) || incomingIds.has(other.id)) continue;
+        copies.set(book.id,other.id);
+      }
+      if (book.readingSeconds && other.readingSeconds &&
+          hasDates(book) !== hasDates(other)) mixedDates = true;
+    }
+    return {conflicts,copies,mixedDates};
+  }
+  function hasDates(book) {
+    return Object.keys(book.readingDays || {}).length > 0;
+  }
   async function inspectImportZip(source) {
     const { incoming } = await loadImportArchive(source);
     const current = await read();
-    const ids = new Set(current.books.map(book => book.id));
-    const conflicts = incoming.books.filter(book => ids.has(book.id)).map(book => book.name);
-    return { books: incoming.books.length, conflicts, empty: current.books.length === 0 };
+    const { conflicts,copies,mixedDates } = importMatches(current,incoming);
+    return { books:incoming.books.length, conflicts, duplicates:copies.size, mixedDates,
+      empty:current.books.length === 0 };
   }
 
   function mergeImportedBook(local, incoming) {
@@ -376,7 +413,11 @@ function createStore(root, options = {}) {
       ...local,
       bookmarks: [...marks.values()],
       readingDays,
-      readingSeconds: sum(readingDays) + Math.max(undated(local),undated(incoming))
+      // A legacy copy may be the very same session without its dates.
+      // Keep at least both original totals, but do not add them together.
+      readingSeconds: hasDates(local) && hasDates(incoming)
+        ? sum(readingDays) + Math.max(undated(local),undated(incoming))
+        : Math.max(local.readingSeconds,incoming.readingSeconds)
     };
   }
 
@@ -396,8 +437,8 @@ function createStore(root, options = {}) {
     const conflictStrategy = options?.conflictStrategy === 'replace' ? 'replace' : 'merge';
     const { zip, raw, incoming } = await loadImportArchive(source);
     const current = await read();
-    const currentIds = new Set(current.books.map(book => book.id));
-    const conflicts = incoming.books.filter(book => currentIds.has(book.id));
+    const { conflicts,copies } = importMatches(current,incoming);
+    const combineCopies = conflictStrategy === 'merge' && !options.keepCopies && copies.size > 0;
     const restoreSettings = options.restoreSettings ?? (current.books.length === 0 || conflictStrategy === 'replace');
     const repaired = new Map();
     const skipped = [];
@@ -422,6 +463,9 @@ function createStore(root, options = {}) {
         if (book.sha256 && book.sha256.toLowerCase() !== digest) throw new Error('Контрольная сумма книги не совпала: ' + book.name);
         book.sha256 = digest;
 
+        // The extracted digest was verified above. Reuse the local ID and
+        // run the same on-disk verification and repair as an ordinary merge.
+        if (combineCopies && copies.has(book.id)) book.id = copies.get(book.id);
         const old = merged.get(book.id);
         book.file = newName;
         if (!old) {
@@ -458,7 +502,7 @@ function createStore(root, options = {}) {
         books: [...merged.values()],
         settings: restoreSettings ? cleanSettings(raw.settings) : current.settings
       };
-      const snapshotPath = conflicts.length || (restoreSettings && current.books.length)
+      const snapshotPath = conflicts.length || combineCopies || (restoreSettings && current.books.length)
         ? await preImportSnapshot(current, repaired) : null;
       await write(state);
       generation++;

@@ -66,3 +66,23 @@ test('PDF anchor persists and ignores invalid or non-PDF values', () => {
   assert.equal(cleanBook({...base,pdfAnchor:{page:-3,fraction:.3}}).pdfAnchor,undefined);
   assert.equal(cleanBook({...base,format:'txt',pdfAnchor:{page:1,fraction:.3}}).pdfAnchor,undefined);
 });
+
+test('CBZ page anchors and explicit unread status survive reload only where valid', () => {
+  const b={id,file:'comic.cbz',status:'unread',manualUnread:true,cbzAnchor:{page:22,fraction:-.02}};
+  const saved=cleanBook(b);
+  assert.deepEqual(saved.cbzAnchor,b.cbzAnchor);
+  assert.equal(saved.manualUnread,true);
+  assert.equal(cleanBook({...b,status:'reading'}).manualUnread,undefined);
+  assert.equal(cleanBook({...b,format:'pdf'}).cbzAnchor,undefined);
+  assert.equal(cleanBook({...b,cbzAnchor:{page:-1}}).cbzAnchor,undefined);
+  assert.equal(cleanBook({...b,cbzAnchor:{page:2,fraction:30}}).cbzAnchor.fraction,1);
+});
+
+test('cross-page PDF bookmark endpoints are independent and ordered', () => {
+  const b={id,file:'book.pdf',bookmarks:[{quote:'Test',start:103,end:2,page:7,endPage:8}]};
+  const mark=cleanBook(b).bookmarks[0];
+  assert.deepEqual([mark.page,mark.start,mark.endPage,mark.end],[7,103,8,2]);
+  assert.equal(cleanBook({...b,format:'txt'}).bookmarks[0].endPage,undefined);
+  b.bookmarks[0].endPage=5;
+  assert.equal(cleanBook(b).bookmarks[0].endPage,undefined);
+});

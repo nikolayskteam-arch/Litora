@@ -221,7 +221,15 @@ export function followReading({ state, target, reader, paused, select, findAncho
     try { return align(anchor,state,surface()); }
     catch { return false; }
   }
-  return {capture, cancel, snapshot, restore, destroy() {
+  // Realign immediately for a synchronous CSS change, then use the same
+  // settling window as resize for delayed EPUB frames and font layout.
+  function reflow(anchor) {
+    if (!ready()) return;
+    place = anchor;
+    restore(anchor);
+    resize();
+  }
+  return {capture, cancel, snapshot, restore, reflow, destroy() {
     controller.abort();
     state.rendition?.off('relocated',schedule);
     state.rendition?.off('rendered',schedule);
