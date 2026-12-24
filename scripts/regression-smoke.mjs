@@ -257,6 +257,23 @@ export async function checkRegressions(browser) {
     const current = await page();
     assert.match(current, /^Страница [12]$/u, current + '. ' + (await p.innerText('#toast')));
   });
+  await test('Переход по старой PDF-закладке без номера страницы', async () => {
+    const old = {
+      id: 'legacy-mark',
+      quote: 'Page 1 shared quote\nPage',
+      page: null,
+      note: 'Мысль',
+      color: '#f3d77a',
+    };
+    const p = await load({ pdf: pdf(20) }, { pdf: { bookmarks: [old], pdfAnchor: { page: 19, fraction: 0 } } });
+    await p.waitForFunction(() => document.querySelector('#current-chapter').textContent === 'Страница 19');
+    await p.click('[data-panel=bookmarks]');
+    await p.click('.bookmark-body');
+    await p.waitForFunction(() => document.querySelector('#current-chapter').textContent === 'Страница 1');
+    await p.waitForFunction(() => window.writes.pdf?.bookmarks[0]?.endPage === 2);
+    const mark = await p.evaluate(() => window.writes.pdf.bookmarks[0]);
+    assert.deepEqual([mark.page, mark.note, mark.quote], [1, old.note, old.quote]);
+  });
   await test('06. Ссылка MOBI filepos ведёт к пояснению', async () => {
     const m = '<h1>Книга</h1><p><a filepos="0000000000">Сноска</a></p>' + '<p>Длинный текст.</p>'.repeat(200);
     const idx = Buffer.byteLength('<html><body>' + m);

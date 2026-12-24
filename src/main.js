@@ -7,7 +7,7 @@ import { createSaveQueue } from './save-queue.js';
 import { createScrollMotion, handleWheel } from './scroll-motion.js';
 import { indexTextMatches, literalPattern, pagedMatches } from './search.js';
 import { resolveEpubLink, resolveEpubTocTarget, buildEpubToc, computeEpubContinuousTargetTop, computeEpubSectionProgressTarget, createLatestTaskQueue, isEpubContinuousFlow, isEpubPaginatedFlow, isEpubTargetStartVisible } from './epub-navigation.js';
-import { findAnchorMatch } from './text-anchor.js';
+import { findAnchorMatch, findLegacyPdfSpan } from './text-anchor.js';
 import { getEpubRenderOptions } from './epub-render-options.js';
 import { attachEpubWheelForwarding, detachEpubWheelForwarding } from './epub-scroll.js';
 import { getEpubProgress } from './epub-progress.js';
@@ -650,6 +650,45 @@ function scrollToBookTarget(target, origin, align) {
   const behavior = distance > 3 * size ? 'instant' : scrollBehavior();
   surface.scrollTo({[edge]:position,behavior});
 }
+async function recoverPdfSpan(mark) {
+  const request = state.pdfJump = {recovering:true};
+  const active = () => state.pdfJump === request;
+  try {
+    const found = await findLegacyPdfSpan(mark.quote,state.pdfPageStates.values(),async entry => {
+      if (entry.number % 32 === 0) await new Promise(resolve=>requestAnimationFrame(resolve));
+      return active() ? pdfText(entry) : '';
+    },active);
+    if (!found || !active()) return false;
+    request.page = state.pdfPageStates.get(found.page);
+    request.last = state.pdfPageStates.get(found.endPage);
+    await Promise.all([renderPdfTextLayer(found.page),renderPdfTextLayer(found.endPage)]);
+    if (!active() || !state.current?.bookmarks?.includes(mark)) return false;
+    // PDF.js can insert separators when constructing a text layer. Verify
+    // both boundaries against that layer before persisting local offsets.
+    const left = textIndex(request.page.wrapper).text;
+    const right = textIndex(request.last.wrapper).text;
+    if (!left.endsWith(found.left) || !right.startsWith(found.right)) return false;
+    Object.assign(mark,{page:found.page, endPage:found.endPage,
+      start:left.length-found.left.length, end:found.right.length});
+    persistState();
+    restoreHtmlHighlights();
+    return true;
+  } catch (error) {
+    console.warn('Не удалось восстановить старую закладку PDF',error);
+    return false;
+  } finally {
+    if (active()) {
+      state.pdfJump = null;
+      if (!mark.page) toast('Не удалось однозначно определить страницы этой закладки.');
+    }
+    for (const page of [request.page,request.last]) {
+      // The jump immediately below uses the first layer on success.
+      if (mark.page && page === request.page) continue;
+      if (page?.textLayerRendered && !needsPdfText(page)) releasePdfTextLayer(page);
+    }
+  }
+}
+
 async function jumpToBookmark(id) {
   const origin = captureJump();
   state.tracker?.cancel();
@@ -670,6 +709,9 @@ async function jumpToBookmark(id) {
     } catch { toast('Не удалось восстановить эту EPUB-закладку'); }
     return;
   } else if (bm.cfi) { toast('Сначала открой эту EPUB-книгу'); return; }
+  if (state.pdf && !bm.page && bm.quote?.includes('\n')) {
+    if (!await recoverPdfSpan(bm)) return;
+  }
   if (bm.page && state.currentFormat === 'pdf') {
     const sequence = state.openSequence;
     const page = state.pdfPageStates.get(bm.page);
@@ -1330,7 +1372,7 @@ async function renderPdfPage(pageNumber) {
   return null;
 }
 function needsPdfText(page) {
-  return page.visible || page.keepTextLayer || state.pdfJump?.page === page;
+  return page.visible || page.keepTextLayer || state.pdfJump?.page === page || state.pdfJump?.last === page;
 }
 function releasePdfTextLayer(page) {
   textIndexes.delete(page.wrapper);
@@ -2574,6 +2616,7 @@ async function openTocItem(index, link = null) {
   if (!item) return;
   stopAutoScroll();
   clearEpubSelection();
+  state.pdfJump = null;
   console.info('Litora: TOC click received', {
     index, format: state.currentFormat, href: item.href,
     renditionReady: Boolean(state.rendition)
@@ -3473,6 +3516,7 @@ function manualInput(event) {
   if (readingPaused() || !state.ready || document.querySelector('dialog[open]')) return false;
   state.tracker?.cancel();
   if (state.autoScrollActive) stopAutoScroll();
+  if (state.pdfJump?.recovering) state.pdfJump = null;
   if (!event) wheelMotion.reset();
   if (state.rendition) {
     state.epubNavigationQueue.invalidate();
