@@ -362,7 +362,7 @@ export async function checkRegressions(browser) {
     );
   });
   await test('14. Поле коллекции и хранилище принимают одинаковую длину', async () => {
-    const p = await load({ txt: sample });
+    const p = await load(two);
     await p.click('[data-panel=details]');
     await p.fill('#book-collection', 'А'.repeat(90));
     await p.press('#book-collection', 'Tab');

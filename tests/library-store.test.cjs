@@ -170,7 +170,7 @@ test('detects corrupted stored bytes, refuses a corrupt backup, and repairs on d
 
 
 test('import merges an older backup without losing local progress or bookmarks and keeps a durable snapshot', async t => {
-  const { dir, root, store, add } = await library(t);
+  const { dir, store, add } = await library(t);
   const book = await add('reading.txt', 'same book bytes');
   const old = await store.snapshot();
   const oldBook = old.books.find(item => item.id === book.id);
