@@ -1,4 +1,5 @@
 // Parse in a disposable worker. Only the rendered chapters and their images leave it.
+import { prepareMobiLinks } from './mobi-links.js';
 import { initMobiFile, initKf8File } from '@lingo-reader/mobi-parser';
 
 // Parser 0.4.7 treats EXTH cover offset zero as absent. It actually
@@ -120,6 +121,22 @@ function chapterId(spine, offset) {
   if (chapter && offset < (chapter.end ?? Infinity)) return chapter.id;
 }
 
+// The legacy parser strips everything through <body> from its first
+// chapter. Read only the records up to that boundary, on demand.
+function bodyStart(file) {
+  const decoder = new TextDecoder('latin1');
+  let offset = 0, tail = '';
+  for (let i=0; i<file.palmdocHeader.numTextRecords; i++) {
+    const record = decoder.decode(file.loadTextBuffer(i));
+    const text = tail + record;
+    const at = text.indexOf('<body>');
+    if (at >= 0) return offset - tail.length + at + 6;
+    offset += record.length;
+    tail = text.slice(-5);
+  }
+  return null;
+}
+
 async function parse(input) {
   const { bytes, kf8, firstCover } = inspect(input);
   const book = await (kf8 ? initKf8File : initMobiFile)(bytes);
@@ -127,6 +144,17 @@ async function parse(input) {
   let cover = firstCover;
   try { cover ??= await imageBlob(book.getCoverImage()); } catch { /* Optional illustration */ }
   const spine = book.getSpine();
+  if (!kf8) {
+    const header = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    const start = header.getUint32(78);
+    try {
+      prepareMobiLinks(spine, {
+        textLength:header.getUint32(start+4),
+        utf8:header.getUint32(start+28) !== 1252,
+        bodyStart:()=>bodyStart(book.mobiFile)
+      });
+    } catch (error) { console.warn('Не удалось подготовить сноски MOBI',error); }
+  }
   const chapters = spine.map(item => {
     try {
       return { html:book.loadChapter(item.id).html, id:item.id };

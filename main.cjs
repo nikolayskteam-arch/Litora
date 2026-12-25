@@ -196,21 +196,31 @@ async function start() {
     const source = result.filePaths[0];
     const preview = await store.inspectImportZip(source);
     const conflicts = preview.conflicts.length;
+    const duplicates = preview.duplicates;
+    const matches = conflicts || duplicates;
+    const details = [];
+    if (matches) {
+      details.push('При объединении сохранятся местные позиции, заметки и коллекции. Новые закладки добавятся только к тому же тексту. Перед объединением будет создан ZIP для отката.');
+      if (conflicts) details.push('При замене совпавшие записи будут взяты из архива. При объединении другие версии книг будут пропущены.');
+      if (duplicates) details.push(`Одинаковых файлов с разными записями: ${duplicates}. Их можно объединить или оставить отдельными книгами.`);
+      if (preview.mixedDates) details.push('Часть времени чтения указана без дат. Чтобы не считать одно чтение дважды, при объединении таких записей сохранится больший итог.');
+    } else details.push('Книги из архива будут добавлены в библиотеку.');
+    const buttons = [matches ? 'Объединить и сохранить местные данные' : 'Импортировать'];
+    const keep = duplicates ? buttons.push('Оставить копии отдельно') - 1 : -1;
+    const replace = conflicts ? buttons.push('Заменить совпавшие записи') - 1 : -1;
+    const cancelId = buttons.push('Отмена') - 1;
     const choice = await dialog.showMessageBox(mainWindow, {
-      type: conflicts ? 'warning' : 'question',
+      type: matches ? 'warning' : 'question',
       message: `В архиве книг: ${preview.books}. Совпадает по идентификатору: ${conflicts}.`,
-      detail: conflicts
-        ? 'При объединении сохранятся местные позиции, заметки и коллекции. Новые закладки добавятся только к тому же тексту. Другие версии книг будут пропущены. При замене совпавшие записи будут взяты из архива. До записи будет создан ZIP для отката.'
-        : 'Книги из архива будут добавлены в библиотеку.',
+      detail: details.join('\n\n'),
       checkboxLabel: 'Восстановить общие настройки чтения из архива',
       checkboxChecked: preview.empty,
-      buttons: conflicts ? ['Объединить и сохранить локальные данные','Заменить записи данными архива','Отмена'] : ['Импортировать','Отмена'],
-      defaultId: 0,
-      cancelId: conflicts ? 2 : 1
+      buttons, defaultId:0, cancelId
     });
-    if (choice.response === (conflicts ? 2 : 1)) return null;
+    if (choice.response === cancelId) return null;
     return store.importZip(source, {
-      conflictStrategy: choice.response === 1 ? 'replace' : 'merge',
+      conflictStrategy: choice.response === replace ? 'replace' : 'merge',
+      keepCopies: choice.response === keep,
       restoreSettings: choice.checkboxChecked
     });
   });

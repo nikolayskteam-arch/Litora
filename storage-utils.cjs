@@ -93,6 +93,9 @@ function cleanBook(book,validDates) {
     start: b?.start == null ? null : finiteNumber(b.start, null, 0, 100_000_000),
     end: b?.end == null ? null : finiteNumber(b.end, null, 0, 100_000_000),
     page: b?.page == null ? null : finiteNumber(b.page, null, 1, 10_000_000),
+    ...(format === 'pdf' && Number.isSafeInteger(b?.page) && b.page > 0 &&
+      Number.isSafeInteger(b.endPage) && b.endPage > b.page && b.endPage <= 10_000_000
+      ? {endPage:b.endPage} : {}),
     chapterTitle: String(b?.chapterTitle || '').slice(0, 300),
     note: String(b?.note || ''),
     color: /^#[0-9a-f]{6}$/i.test(b?.color || '') ? b.color : '#f3d77a',
@@ -114,7 +117,10 @@ function cleanBook(book,validDates) {
     position: finiteNumber(book.position, 0, 0, Number.MAX_SAFE_INTEGER),
     ...(format === 'pdf' && Number.isSafeInteger(book.pdfAnchor?.page) && book.pdfAnchor.page > 0
       ? { pdfAnchor:{ page:book.pdfAnchor.page, fraction:finiteNumber(book.pdfAnchor.fraction,0,-1,1) } } : {}),
+    ...(format === 'cbz' && Number.isSafeInteger(book.cbzAnchor?.page) && book.cbzAnchor.page > 0
+      ? { cbzAnchor:{ page:book.cbzAnchor.page, fraction:finiteNumber(book.cbzAnchor.fraction,0,-1,1) } } : {}),
     status: ['unread','reading','finished'].includes(book.status) ? book.status : 'unread',
+    ...(book.status === 'unread' && book.manualUnread === true ? {manualUnread:true} : {}),
     favorite: book.favorite === true,
     collection: String(book.collection || '').slice(0, 80),
     readingDays,

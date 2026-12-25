@@ -1,3 +1,4 @@
+import { checkRegressions } from './regression-smoke.mjs';
 import { checkReadingPlace } from './reading-place-smoke.mjs';
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
@@ -692,4 +693,5 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS bad EPUB recovery, final save and offline operation');
   await checkReadingPlace(browser);
+  await checkRegressions(browser);
 } finally { await browser.close(); }

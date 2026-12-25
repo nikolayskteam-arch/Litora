@@ -170,7 +170,7 @@ test('detects corrupted stored bytes, refuses a corrupt backup, and repairs on d
 
 
 test('import merges an older backup without losing local progress or bookmarks and keeps a durable snapshot', async t => {
-  const { dir, root, store, add } = await library(t);
+  const { dir, store, add } = await library(t);
   const book = await add('reading.txt', 'same book bytes');
   const old = await store.snapshot();
   const oldBook = old.books.find(item => item.id === book.id);
@@ -622,4 +622,70 @@ test('reading calendar survives saves and repeated ZIP merge without counting th
   const [book] = (await store.snapshot()).books;
   assert.deepEqual(book.readingDays,{'2026-12-01':90,'2026-12-02':100,'2026-12-03':60});
   assert.equal(book.readingSeconds,350);
+});
+
+test('ZIP recognises identical files across profiles, combines notes once and supports separate copies', async t=>{
+  const a=await library(t), b=await library(t);
+  await a.add('source.txt','Same text');
+  const local=await b.add('local.txt','Same text');
+  const archive=path.join(a.dir,'copy.zip');
+  const remote=await a.store.snapshot(), here=await b.store.snapshot();
+  remote.books[0].bookmarks=[{id:'one',quote:'Same',note:'From archive'}];
+  Object.assign(here.books[0],{progress:.72,collection:'Local',bookmarks:[{id:'two',quote:'text',note:'Local'}]});
+  await a.store.save(remote);
+  await b.store.save(here);
+  await a.store.exportZip(archive);
+  assert.equal((await b.store.inspectImportZip(archive)).duplicates,1);
+  const merged=await b.store.importZip(archive);
+  assert.ok(merged.snapshotPath);
+  const again=await b.store.importZip(archive);
+  assert.equal(again.books.length,1);
+  const [book]=again.books;
+  assert.equal(book.id,local.id);
+  assert.equal(book.progress,.72);
+  assert.equal(book.collection,'Local');
+  assert.deepEqual(book.bookmarks.map(mark=>mark.note),['Local','From archive']);
+  assert.equal((await b.store.readBook(book.id)).bytes.toString(),'Same text');
+  const undo=await b.store.importZip(merged.snapshotPath,{conflictStrategy:'replace'});
+  assert.equal(undo.books[0].bookmarks.length,1);
+  const separate=await b.store.importZip(archive,{keepCopies:true});
+  assert.equal(separate.books.length,2);
+  assert.equal((await b.store.importZip(archive)).books.length,2);
+});
+
+test('ZIP does not double a reading session when one snapshot has lost calendar dates',async t=>{
+  const {dir,store,add}=await library(t);
+  await add('same.txt');
+  const zip=path.join(dir,'archive.zip');
+  const copy=await store.snapshot();
+  Object.assign(copy.books[0],{readingSeconds:600,readingDays:{'2026-12-01':600}});
+  await store.save(copy);
+  await store.exportZip(zip);
+  delete copy.books[0].readingDays;
+  await store.save(copy);
+  assert.equal((await store.inspectImportZip(zip)).mixedDates,true);
+  const merged=await store.importZip(zip);
+  assert.equal(merged.books[0].readingSeconds,600);
+  assert.deepEqual(merged.books[0].readingDays,{'2026-12-01':600});
+  assert.equal((await store.importZip(merged.snapshotPath)).books[0].readingSeconds,600);
+});
+
+test('manual reading status, page anchors and spans survive a backup round trip',async t=>{
+  const {dir,store,add}=await library(t);
+  await add('comic.cbz');
+  await add('reader.pdf');
+  const data=await store.snapshot();
+  const comic=data.books.find(b=>b.format==='cbz');
+  const pdf=data.books.find(b=>b.format==='pdf');
+  Object.assign(comic,{manualUnread:true,status:'unread',cbzAnchor:{page:22,fraction:.4}});
+  pdf.bookmarks=[{id:'pages',quote:'Test',page:1,endPage:2,start:120,end:5}];
+  await store.save(data);
+  const zip=path.join(dir,'reader.zip');
+  await store.exportZip(zip);
+  const dest=await library(t);
+  const {books}=await dest.store.importZip(zip);
+  const restored=books.find(b=>b.id===comic.id);
+  assert.deepEqual(restored.cbzAnchor,comic.cbzAnchor);
+  assert.equal(restored.manualUnread,true);
+  assert.equal(books.find(b=>b.id===pdf.id).bookmarks[0].endPage,2);
 });

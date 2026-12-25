@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findAnchorMatch, normalizeAnchorText } from '../src/text-anchor.js';
+import { findAnchorMatch, normalizeAnchorText, findLegacyPdfSpan } from '../src/text-anchor.js';
 
 test('normalizes visual line breaks and repeated whitespace with original offsets', () => {
   const source = 'first paragraph\n\nsecond\tparagraph';
@@ -27,4 +27,18 @@ test('uses prefix and suffix context to disambiguate repeated quotes', () => {
 
 test('returns null when the quote is absent', () => {
   assert.equal(findAnchorMatch('some text', 'missing quote'), null);
+});
+
+test('legacy PDF marks require a unique page boundary and stop when cancelled', async () => {
+  const find = (texts,active = ()=>true) => findLegacyPdfSpan('end\nstart',
+    texts.map((text,index)=>({number:index+1,text})), async entry=>entry.text, active);
+  const pages = ['long text end','start and more'];
+  assert.deepEqual(await find(pages),{page:1,endPage:2,left:'end',right:'start'});
+  assert.equal(await find([...pages,...pages]),null);
+  assert.equal(await find(['end start','more']),null);
+  let current = true;
+  assert.equal(await findLegacyPdfSpan('end\nstart',[{number:1},{number:2}],async entry=>{
+    if (entry.number===2) current=false;
+    return pages[entry.number-1];
+  },()=>current),null);
 });

@@ -35,7 +35,7 @@ export function pagedMatches() {
 // A match can span inline markup. Never join separate paragraphs or pages.
 export function indexTextMatches(root, pattern, countOnly = false) {
   const doc = root.ownerDocument;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   const segments = [], starts = [];
   let count = 0, offset = 0;
   function collect(nodes) {
@@ -51,15 +51,25 @@ export function indexTextMatches(root, pattern, countOnly = false) {
     }
     if (countOnly || count === before) return;
     for (const node of nodes) {
-      segments.push({ node, start:offset, end:offset + node.length });
+      if (!node.separator) segments.push({ node, start:offset, end:offset + node.length });
       offset += node.length;
     }
   }
-  let group, nodes = [], node;
+  let group, nodes = [], node, lineBreak = false;
   while ((node = walker.nextNode())) {
+    if (node.nodeType === 1) {
+      if (node.localName === 'br' && !node.closest('[hidden]')) lineBreak = true;
+      continue;
+    }
     if (!node.length || node.parentElement?.closest('style,script,head,[hidden]')) continue;
     const block = node.parentElement?.closest('p,h1,h2,h3,h4,h5,h6,div,li,td,th,pre,blockquote,section,body');
     if (block !== group) { collect(nodes); nodes = []; group = block; }
+    // A virtual space contributes to offsets but never becomes a DOM node.
+    // The query is trimmed, so both endpoints are always real text.
+    if (lineBreak && nodes.length && !/\s$/u.test(nodes.at(-1).data) && !/^\s/u.test(node.data)) {
+      nodes.push({data:' ', length:1, separator:true});
+    }
+    lineBreak = false;
     nodes.push(node);
   }
   collect(nodes);

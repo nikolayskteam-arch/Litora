@@ -53,3 +53,27 @@ export function findAnchorMatch(source, quote, prefix = '', suffix = '') {
   }
   return null;
 }
+
+// Older cross-page PDF marks stored a quote but no page. Only recover a
+// unique, exact match across adjacent pages. Keep one page tail in memory.
+export async function findLegacyPdfSpan(quote, pages, read, active) {
+  if (!quote?.includes('\n')) return null;
+  let previous = '', candidate = null;
+  for (const entry of pages) {
+    if (!active()) return null;
+    const text = await read(entry);
+    if (!active()) return null;
+    const head = text.slice(0,quote.length);
+    const joined = previous + '\n' + head;
+    const start = joined.indexOf(quote);
+    if (start >= 0 && start < previous.length && start + quote.length > previous.length + 1) {
+      if (candidate) return null;
+      candidate = {
+        page:entry.number-1, endPage:entry.number,
+        left:previous.slice(start), right:head.slice(0,start+quote.length-previous.length-1)
+      };
+    }
+    previous = text.slice(-quote.length);
+  }
+  return candidate;
+}
