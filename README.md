@@ -4,7 +4,7 @@
 
 Литора открывает EPUB, FB2, MOBI без DRM, PDF, TXT, DOCX, RTF, Markdown, HTML и комиксы в CBZ. Интернет для чтения не нужен.
 
-**[Скачать Litora 1.14.0 для Windows x64](https://github.com/nikolayskteam-arch/Litora/releases/download/v1.14.0/Litora-1.14.0-x64-Portable.exe)** ([другие версии](https://github.com/nikolayskteam-arch/Litora/releases))
+**[Скачать Litora 1.14.1 для Windows x64](https://github.com/nikolayskteam-arch/Litora/releases/download/v1.14.1/Litora-1.14.1-x64-Portable.exe)** ([другие версии](https://github.com/nikolayskteam-arch/Litora/releases))
 
 Устанавливать ничего не надо. Сохрани EXE в отдельную папку, запусти и нажми **Ctrl + O**. Можно выбрать сразу несколько книг.
 
