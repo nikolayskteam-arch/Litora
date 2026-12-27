@@ -37,15 +37,15 @@ async function saveBookmark() {
   const book = state.current;
   const note = $('bookmark-note').value.trim();
   if ((book.bookmarks || []).length >= 5000) {
-    toast('Достигнут лимит в 5 000 закладок. Удалите старую закладку перед добавлением новой.');
+    $('bookmark-error').textContent = 'Достигнут лимит в 5 000 закладок. Удалите старую закладку перед добавлением новой.';
     return;
   }
   if (pending.quote.length > 12000) {
-    toast('Цитата слишком длинная. Максимум — 12 000 символов.');
+    $('bookmark-error').textContent = 'Цитата слишком длинная. Максимум — 12 000 символов.';
     return;
   }
   if (note.length > 8000) {
-    toast('Заметка слишком длинная. Максимум — 8 000 символов.');
+    $('bookmark-error').textContent = 'Заметка слишком длинная. Максимум — 8 000 символов.';
     return;
   }
   const previousBookmarks = book.bookmarks || [];

@@ -128,7 +128,8 @@ button:disabled,input:disabled{opacity:.42;cursor:not-allowed}
 .reader pre{white-space:pre-wrap;background:var(--panel);padding:1em;border-radius:8px;font: .8em/1.5 ui-monospace,monospace}
 .reader .poem-line{text-indent:0;margin:.12em 0}
 .reader .chapter-separator{height:1px;background:var(--line);margin:3em 0}
-.reader.page-mode{height:100%;max-width:none;width:100%;padding:38px 55px 70px;column-width:var(--reader-width);column-gap:100px;column-fill:auto;overflow-x:auto;overflow-y:hidden;white-space:normal}
+/* One screen of columns must advance exactly clientWidth, including the gap. */
+.reader.page-mode{--page-inset:55px;height:100%;max-width:none;width:100%;padding:38px var(--page-inset) 70px;column-width:var(--reader-width);column-gap:calc(2 * var(--page-inset));column-fill:auto;overflow-x:auto;overflow-y:hidden;white-space:normal}
 .reader.page-mode .chapter{break-before:column;break-inside:auto}
 .reader.page-mode .chapter:first-child{break-before:auto}
 .pdf-page{overflow-anchor:none;position:relative;margin:0 auto 24px;background:white;box-shadow:0 6px 22px #0002;max-width:100%}

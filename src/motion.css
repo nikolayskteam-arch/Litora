@@ -53,6 +53,27 @@ body:is([data-motion=standard],[data-motion=expressive]) {
 @keyframes litora-bar { from { transform:scaleX(0) } }
 @keyframes litora-cell { from { opacity:.4; transform:scale(.84) } }
 
+/* Freeze only the old page, leaving the sidebar and controls interactive.
+   The finite hold also releases the snapshot if a book takes too long. */
+:root[data-chapter] { view-transition-name:none; --chapter-duration:210ms }
+:root[data-chapter]:has(body[data-motion=minimal]) { --chapter-duration:105ms }
+:root[data-chapter]:has(body[data-motion=expressive]) { --chapter-duration:280ms }
+:root[data-chapter=capture] #reader-viewport { view-transition-name:litora-page }
+:root[data-chapter]::view-transition { pointer-events:none }
+::view-transition-group(litora-page),::view-transition-image-pair(litora-page) {
+  animation:none; pointer-events:none; overflow:clip;
+}
+::view-transition-old(litora-page) {
+  animation:none; mix-blend-mode:normal; pointer-events:none;
+}
+:root[data-chapter=hold]::view-transition-old(litora-page) { animation:litora-hold 4s ease-out both }
+:root[data-chapter=hold] #reader-viewport { opacity:0 }
+:root[data-chapter=reveal]::view-transition-old(litora-page) { animation:litora-leave var(--chapter-duration) ease-in both }
+:root[data-chapter=reveal] #reader-viewport { animation:litora-arrive var(--chapter-duration) ease-out both }
+@keyframes litora-hold { 0% { opacity:1 } 5%,100% { opacity:.8 } }
+@keyframes litora-leave { from { opacity:var(--chapter-opacity,1) } 70%,100% { opacity:0 } }
+@keyframes litora-arrive { 0%,15% { opacity:0 } to { opacity:1 } }
+
 .book-flight,.floating-cover,.reader-cue { position:fixed; pointer-events:none; z-index:12 }
 .book-flight { inset:0; background:radial-gradient(ellipse at 60% 48%,var(--reader-bg),transparent 82%) }
 .floating-cover { margin:0; box-shadow:0 16px 38px #0004 }

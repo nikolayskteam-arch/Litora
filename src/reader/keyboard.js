@@ -2,23 +2,35 @@ import { turnPage } from './cues.js';
 import { displayEpub } from '../formats/epub-display.js';
 import { waitForEpubLayout } from '../formats/epub-layout.js';
 import { scrollBehavior } from './appearance.js';
-import { $, toast } from './dom.js';
+import { toast } from './dom.js';
 import { jumps } from './navigation.js';
 import { getReaderScrollAxis, getReaderScrollTarget, manualInput, scrollReaderBy } from './scroll.js';
 import { saveProgress } from './session.js';
 import { readingPaused, state } from './state.js';
 
 async function moveReaderPage(direction) {
+  const { openSequence, rendition } = state;
   if (state.isPageMode) turnPage(direction);
-  state.tracker?.cancel();
-  if (state.rendition && state.isPageMode) await (direction > 0 ? state.rendition.next() : state.rendition.prev());
-  else {
-    const target = getReaderScrollTarget();
-    const horizontal = getReaderScrollAxis() === 'horizontal';
-    const distance = Math.max(1, (horizontal ? target.clientWidth : target.clientHeight) * .85) * direction;
-    scrollReaderBy(horizontal ? distance : 0, horizontal ? 0 : distance);
+  try {
+    if (rendition && state.isPageMode) {
+      await (direction > 0 ? rendition.next() : rendition.prev());
+    } else {
+      const target = getReaderScrollTarget();
+      if (state.isPageMode) {
+        const width = Math.max(1,target.clientWidth);
+        const position = target.scrollLeft / width;
+        const page = direction > 0 ? Math.floor(position) : Math.ceil(position);
+        target.scrollTo({left:(page+direction)*width,behavior:scrollBehavior()});
+      } else {
+        scrollReaderBy(0, Math.max(1,target.clientHeight * .85) * direction);
+      }
+    }
+    if (openSequence === state.openSequence) saveProgress();
+  } catch (error) {
+    if (openSequence !== state.openSequence || readingPaused()) return;
+    console.warn('Reader page navigation failed',error);
+    toast('Не удалось перелистнуть страницу');
   }
-  saveProgress();
 }
 
 async function navigateReaderToEdge(edge) {
@@ -85,21 +97,10 @@ export function handleReaderKey(event) {
     return;
   }
   if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-    if (state.isPageMode) turnPage(event.key === 'ArrowRight' ? 1 : -1);
-    if (state.rendition && state.isPageMode) {
+    if (state.isPageMode || ['pdf','cbz'].includes(state.currentFormat)) {
       event.preventDefault();
       manualInput();
-      void (event.key === 'ArrowRight' ? state.rendition.next() : state.rendition.prev()).then(saveProgress);
-    } else if (state.isPageMode) {
-      event.preventDefault();
-      manualInput();
-      scrollReaderBy(event.key === 'ArrowRight' ? $('reader').clientWidth : -$('reader').clientWidth, 0);
-      saveProgress();
-    } else if (['pdf','cbz'].includes(state.currentFormat)) {
-      event.preventDefault();
-      manualInput();
-      scrollReaderBy(0, (event.key === 'ArrowRight' ? 1 : -1) * $('reader-viewport').clientHeight * .85);
-      saveProgress();
+      void moveReaderPage(event.key === 'ArrowRight' ? 1 : -1);
     }
     return;
   }

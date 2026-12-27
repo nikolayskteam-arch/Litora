@@ -413,8 +413,36 @@ try {
       throw error;
     }
   };
-  await page.click('.toc-item:nth-child(4)');
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.waitForFunction(() => !document.documentElement.dataset.chapter);
+  // Inspect the first painted frame in which the fourth chapter replaces
+  // the first. Waiting only for the final TOC selection misses a visible jump.
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    const viewport = document.getElementById('reader-viewport');
+    function inspect() {
+      const box = viewport.getBoundingClientRect();
+      const fourth = [...viewport.querySelectorAll('iframe')].some(frame => {
+        const rect = frame.getBoundingClientRect();
+        return frame.contentDocument?.title === 'Глава 4' && rect.top < box.bottom && rect.bottom > box.top;
+      });
+      if (!fourth) return requestAnimationFrame(inspect);
+      window.firstChapterFrame = {
+        phase:root.dataset.chapter,
+        opacity:getComputedStyle(viewport).opacity,
+        old:getComputedStyle(root,'::view-transition-old(litora-page)').animationName,
+        interactive:viewport.contains(document.elementFromPoint(box.left+80,box.top+80))
+      };
+    }
+    document.querySelectorAll('.toc-item')[3].click();
+    requestAnimationFrame(inspect);
+  });
   await waitForChapter(4);
+  await page.waitForFunction(() => window.firstChapterFrame && !document.documentElement.dataset.chapter);
+  assert.deepEqual(await page.evaluate(() => window.firstChapterFrame),
+    {phase:'hold',opacity:'0',old:'litora-hold',interactive:true});
+  assert.equal(await page.locator('#reader-viewport').evaluate(el=>getComputedStyle(el).opacity),'1');
+  console.log('PASS EPUB keeps the old chapter visible until the destination is ready');
   // Repeatedly jump between already-rendered and not-yet-rendered spine items.
   // Every click must land on the requested chapter without a second click.
   for (const chapter of [2,4,3,4,1,4,2,4,3,2,4,1,4]) {
