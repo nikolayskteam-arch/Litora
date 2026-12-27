@@ -1,3 +1,7 @@
+import { clearCue } from './reader/cues.js';
+import { cancelFlight, currentCover, flyCover } from './catalog-motion.js';
+import { reveal } from './motion.js';
+import { syncImmersion } from './reader/immersion.js';
 import { createLibraryView } from './library-ui.js';
 import { applySettings } from './reader/appearance.js';
 import { resetSearch } from './reader/book-search.js';
@@ -49,7 +53,7 @@ export async function pickBooks() {
 
 export async function exportBackup() {
   tickReadingTime();
-  try { await flushState(); const ok = await window.litora.exportBackup(); if (ok) toast('Резервная копия создана'); }
+  try { await flushState(); const ok = await window.litora.exportBackup(); if (ok) toast('Резервная копия создана',true); }
   catch (err) { toast(err.message || 'Не удалось экспортировать библиотеку'); }
 }
 
@@ -159,20 +163,29 @@ async function removeBook(id, generation) {
 
 function switchView(view) {
   const browsing = view === 'library';
+  clearCue();
+  cancelFlight();
+  catalog.cancelMotion();
+  const openingCover = browsing ? null : currentCover(state.current?.id);
   state.view = view;
+  syncImmersion();
   document.body.classList.toggle('in-library', browsing);
   $('reader-view').inert = browsing;
   $('library-view').hidden = !browsing;
   $('library-facets').hidden = !browsing;
   $('open-library').setAttribute('aria-pressed',String(browsing));
   if (browsing) {
-    catalog.refresh();
+    const destination = catalog.refresh(true);
     catalog.focus();
+    reveal($('library-view'),{from:.55});
+    flyCover(destination,true);
   } else {
     resetReadingClock();
     state.tracker?.cancel();
     renderLibrary();
     $('open-library').focus({preventScroll:true});
+    reveal($('reader-view'),{from:.55});
+    flyCover(openingCover,false);
   }
 }
 
@@ -324,7 +337,7 @@ export function bindLibrary() {
         catalog.added(restored.book);
         catalog.focus();
       } else $('open-library').focus();
-      toast('Книга возвращена в библиотеку');
+      toast('Книга возвращена в библиотеку',true);
     } catch (error) { toast(error.message || 'Не удалось вернуть книгу'); }
     finally { state.mutating = false; $('undo-delete').disabled = false; }
   };

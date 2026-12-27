@@ -1,3 +1,4 @@
+import { icon } from './icons.js';
 import { selectBooks } from './library-view.js';
 
 // A fixed 69px row keeps the scrollbar proportional without mounting all
@@ -26,7 +27,8 @@ export function createSidebar(container, query, sort, currentId) {
         row.className = 'book-item';
         row.tabIndex = 0;
         row.dataset.bookId = book.id;
-        row.innerHTML = '<div class="book-cover"></div><div class="book-info"><strong></strong><small></small><div class="book-progress"><span></span></div></div><span class="book-fav" hidden>★</span>';
+        row.innerHTML = '<div class="book-cover"></div><div class="book-info"><strong></strong><small></small><div class="book-progress"><span></span></div></div><span class="book-fav" hidden></span>';
+        row.lastElementChild.append(icon('star'));
       }
       const title = book.title || book.name || 'L';
       const cover = row.firstElementChild;

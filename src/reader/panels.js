@@ -1,3 +1,5 @@
+import { reveal } from '../motion.js';
+import { setIcon } from '../icons.js';
 import { createSidebar } from '../sidebar.js';
 import { $, escapeHtml, formatLabel } from './dom.js';
 import { clearEpubSelection } from './selection.js';
@@ -77,7 +79,7 @@ export function updateAutoScrollButton() {
   if (!button) return;
   const active = state.autoScrollActive;
   button.disabled = !state.ready || !state.current;
-  button.textContent = active ? 'Ⅱ' : '⇣';
+  setIcon(button,active ? 'pause' : 'speed');
   button.title = active ? 'Остановить автопрокрутку' : 'Запустить автопрокрутку';
   button.setAttribute('aria-label', button.title);
   button.setAttribute('aria-pressed', String(active));
@@ -101,6 +103,7 @@ export function selectChapter(index, force = false) {
   if (previous !== next) {
     previous?.classList.remove('active');
     previous?.removeAttribute('aria-current');
+    next.style.setProperty('--chapter-from',Math.sign(previousIndex-index)*20+'px');
     next.classList.add('active');
   }
   next.setAttribute('aria-current','location');
@@ -111,9 +114,12 @@ export function selectChapter(index, force = false) {
 }
 
 export function setActivePanel(panel) {
+  const tabs = ['toc','bookmarks','details'];
+  const direction = Math.sign(tabs.indexOf(panel) - tabs.indexOf(state.activePanel));
   state.activePanel = panel;
   document.querySelectorAll('.side-tab').forEach(b => b.classList.toggle('active', b.dataset.panel === panel));
   renderSidePanel();
+  if (direction) reveal($('side-panel'),{x:direction*10});
 }
 
 export function renderSidePanel() {
@@ -148,8 +154,9 @@ export function renderSidePanel() {
           <span class="bookmark-meta">${escapeHtml(bm.tag || bm.chapterTitle || 'Закладка')}${bm.note ? ' · есть заметка' : ''}</span>
         </button>
         ${bm.note ? `<details class="bookmark-note"><summary>Показать заметку</summary><p>${escapeHtml(bm.note)}</p><button type="button" class="bookmark-note-edit" data-edit-bookmark="${escapeHtml(bm.id)}">Изменить заметку</button></details>` : `<button type="button" class="bookmark-note bookmark-note-edit" data-edit-bookmark="${escapeHtml(bm.id)}">Добавить заметку</button>`}
-        <button class="bookmark-remove" data-remove-bookmark="${escapeHtml(bm.id)}" title="Удалить">×</button>
+        <button class="bookmark-remove" data-remove-bookmark="${escapeHtml(bm.id)}" title="Удалить"></button>
       </div>`).join('');
+    for (const button of el.querySelectorAll('.bookmark-remove')) setIcon(button,'close');
     return;
   }
   const words = state.currentWordCount || 0;

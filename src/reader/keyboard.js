@@ -1,3 +1,4 @@
+import { turnPage } from './cues.js';
 import { displayEpub } from '../formats/epub-display.js';
 import { waitForEpubLayout } from '../formats/epub-layout.js';
 import { scrollBehavior } from './appearance.js';
@@ -8,6 +9,7 @@ import { saveProgress } from './session.js';
 import { readingPaused, state } from './state.js';
 
 async function moveReaderPage(direction) {
+  if (state.isPageMode) turnPage(direction);
   state.tracker?.cancel();
   if (state.rendition && state.isPageMode) await (direction > 0 ? state.rendition.next() : state.rendition.prev());
   else {
@@ -83,6 +85,7 @@ export function handleReaderKey(event) {
     return;
   }
   if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+    if (state.isPageMode) turnPage(event.key === 'ArrowRight' ? 1 : -1);
     if (state.rendition && state.isPageMode) {
       event.preventDefault();
       manualInput();

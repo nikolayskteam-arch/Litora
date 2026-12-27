@@ -349,6 +349,14 @@ try {
   await page.click('[data-panel="toc"]');
   await opened('epub','Тест EPUB');
   assert.equal(await page.locator('.toc-item').count(),4);
+  await page.waitForFunction(()=>document.querySelector('#reader iframe')?.contentDocument?.body);
+  await page.evaluate(()=>{
+    const doc = document.querySelector('#reader iframe').contentDocument;
+    const toggle = () => doc.dispatchEvent(new KeyboardEvent('keydown',{key:'F9',bubbles:true,cancelable:true}));
+    toggle();
+    if (document.getElementById('immersion').getAttribute('aria-pressed')!=='true') throw Error('EPUB F9');
+    toggle();
+  });
   // Search while the only matches are in the unopened fourth section.
   const host = await page.locator('.epub-host').elementHandle();
   await visitCatalog();

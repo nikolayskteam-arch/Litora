@@ -2,7 +2,8 @@ import { createLatestTaskQueue } from '../epub-navigation.js';
 
 export const DEFAULTS = {
   theme: 'dark', fontFamily: 'Georgia', fontSize: 19, lineHeight: 1.8, textWidth: 820,
-  readingMode: 'continuous', scrollSpeed: 1, smoothScrolling: true, autoScrollSpeed: 60
+  readingMode: 'continuous', scrollSpeed: 1, smoothScrolling: true, autoScrollSpeed: 60,
+  motion: 'standard', immersion: false
 };
 
 // One live session per renderer. The library only receives book records and settings.

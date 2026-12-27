@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
+import { checkMotion } from './motion-smoke.mjs';
 import { chromium } from 'playwright-core';
 
 const browser = await chromium.launch({
@@ -84,6 +85,7 @@ async function createPage(size) {
         if (!window.saved || window.saved.generation !== data.generation) {
           window.saved = { generation:data.generation, books:data.generation ? [] : structuredClone(initial) };
         }
+        window.saved.settings = structuredClone(data.settings);
         for (const edit of data.books) {
           const existing = window.saved.books.find(b => b.id === edit.id);
           if (existing) Object.assign(existing,structuredClone(edit));
@@ -339,6 +341,7 @@ try {
   await page.evaluate(()=>window.command('prepare-close'));
   await page.waitForFunction(()=>window.saved.generation===2);
   assert.equal(await page.evaluate(()=>window.saved.books[0].title),'Восстановленная книга');
+  await checkMotion(await createPage(2));
   assert.deepEqual(external,[]);
   assert.deepEqual(errors,[]);
   console.log('PASS failed open, retry, session filters, add, duplicate, stale open, import generation and close');

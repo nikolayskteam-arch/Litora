@@ -154,16 +154,6 @@ body.in-library :is(.library-tools,.book-list,.side-tabs,.side-panel) { display:
 #removed-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #undo-delete { width:fit-content; color:var(--gold); background:none; padding:2px 0; border:0; font-weight:600; }
 #undo-delete:hover { text-decoration:underline; }
-@keyframes enter-view { from { opacity:.15; transform:translateY(5px); } to { opacity:1; transform:none; } }
-@media (prefers-reduced-motion:no-preference) {
-  .smooth-scroll :is(#library-view:not([hidden]),.modal[open],#book-actions:popover-open,#undo-panel:not([hidden])) {
-    animation:enter-view 150ms ease-out;
-  }
-  .smooth-scroll #reader-view:not([inert]) { transition:opacity 140ms ease-out; }
-  .smooth-scroll :is(.catalog-star,.catalog-options,.catalog-action,.catalog-modes button) {
-    transition:background-color .12s, color .12s, border-color .12s;
-  }
-}
 @media (prefers-reduced-motion:reduce) {
   *, *::before, *::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; }
 }

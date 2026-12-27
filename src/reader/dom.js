@@ -1,9 +1,12 @@
+import { icon } from '../icons.js';
+
 const controls = new Map([...document.querySelectorAll('[id]')].map(el => [el.id, el]));
 export const $ = id => controls.get(id) || controls.get('side-panel').querySelector('#' + CSS.escape(id));
 
-export function toast(message) {
+export function toast(message, success=false) {
   const el = $('toast');
   el.textContent = message;
+  if (success) el.prepend(icon('check'));
   el.classList.add('show');
   clearTimeout(toast._timer);
   toast._timer = setTimeout(() => el.classList.remove('show'), 2600);

@@ -218,6 +218,7 @@ export async function checkReadingPlace(browser) {
     await page.click('#stats-today');
     assert.equal(await txtTime(),'23 с');
     const total = await page.innerText('#stats-total');
+    assert.equal(total,await page.textContent('#stats-total'));
     await page.evaluate(()=>{
       const now = Date.now();
       Date.now = () => now+90000;
@@ -225,6 +226,10 @@ export async function checkReadingPlace(browser) {
     await page.keyboard.press('Escape');
     await page.waitForSelector('#stats-modal',{state:'hidden'});
     await page.click('#open-stats');
+    assert.equal(await page.innerText('#stats-total'),total);
+    await page.locator('#stats-total').evaluate(el=>{
+      for (const effect of el.getAnimations({subtree:true})) effect.finish();
+    });
     assert.equal(await page.innerText('#stats-total'),total);
     await page.keyboard.press('Escape');
     console.log('PASS backup before timer tick, month rollover, settings, focus and calendar pauses');

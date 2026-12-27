@@ -1,3 +1,6 @@
+import { catalogMotion } from './catalog-motion.js';
+import { moving, play } from './motion.js';
+import { setIcon } from './icons.js';
 import { PAGE_SIZE, selectBooks, facets, statuses, catalogPercent, catalogFormat } from './library-view.js';
 
 const byId = id => document.getElementById(id);
@@ -11,7 +14,11 @@ function element(tag, css, text) {
 function updateStar(button, book, name) {
   const pressed = String(Boolean(book.favorite));
   if (button.getAttribute('aria-pressed') === pressed) return;
-  button.textContent = book.favorite ? '★' : '☆';
+  const changed = button.hasAttribute('aria-pressed');
+  setIcon(button,'star');
+  if (changed && moving()) play(button.firstChild,[
+    {transform:'scale(.74)'},{transform:'scale(1.28) rotate(-12deg)'},{transform:'none'}
+  ],275);
   button.title = (book.favorite ? 'Убрать из избранного' : 'В избранное') + ' · ' + name;
   button.setAttribute('aria-label',button.title);
   button.setAttribute('aria-pressed',pressed);
@@ -67,7 +74,8 @@ function card(book, currentId, previous) {
   const star = element('button','catalog-star');
   star.dataset.star = book.id;
   updateStar(star,book,name);
-  const actions = element('button','catalog-options','⋯');
+  const actions = element('button','catalog-options');
+  setIcon(actions,'dots');
   actions.dataset.actions = book.id;
   actions.title = 'Действия с книгой «' + name + '»';
   actions.setAttribute('aria-label',actions.title);
@@ -91,6 +99,7 @@ function facetButton(name, count, value, active) {
 export function createLibraryView({ books, currentId, open, favorite, remove, add, importZip, back }) {
   const query = byId('catalog-query'), sort = byId('catalog-sort'), format = byId('catalog-format');
   const scroller = byId('catalog-scroller'), list = byId('catalog-results'), more = byId('catalog-more');
+  const motion = catalogMotion(list,scroller);
   const statusGroup = byId('catalog-status'), collections = byId('catalog-collections');
   const favorites = byId('catalog-favorite'), retry = byId('catalog-retry');
   const filters = { status:'', collection:null, favorite:false };
@@ -163,7 +172,8 @@ export function createLibraryView({ books, currentId, open, favorite, remove, ad
   function results() {
     return selectBooks(books(), {...filters,query:query.value,sort:sort.value,format:format.value});
   }
-  function render({ reset = false, revealId = null } = {}) {
+  function render({ reset = false, revealId = null, entering = false } = {}) {
+    const previous = entering ? new Map() : motion.before();
     if (reset) {
       limit = PAGE_SIZE;
       scroller.scrollTop = 0;
@@ -195,6 +205,7 @@ export function createLibraryView({ books, currentId, open, favorite, remove, ad
     byId('empty-reset').hidden = !total;
     if (revealId && index >= 0) list.children[index].querySelector('button').focus();
     else restore();
+    return motion.after(previous,entering,active);
   }
   function message(text = '', action, label = 'Повторить') {
     byId('catalog-message').hidden = !text;
@@ -212,9 +223,9 @@ export function createLibraryView({ books, currentId, open, favorite, remove, ad
     render({reset:true,revealId});
     if (!revealId) query.focus();
   }
-  function refresh() {
+  function refresh(entering=false) {
     renderFacets();
-    render();
+    return render({entering});
   }
   function added(record) {
     refresh();
@@ -242,10 +253,13 @@ export function createLibraryView({ books, currentId, open, favorite, remove, ad
     render({reset:true});
   };
   for (const mode of modes) mode.onclick = () => {
+    if (list.dataset.layout === mode.dataset.layout) return;
+    const previous = motion.before();
     remember();
     list.dataset.layout = mode.dataset.layout;
     for (const other of modes) other.setAttribute('aria-pressed',String(other === mode));
     restore();
+    motion.after(previous);
   };
   list.addEventListener('click',async event => {
     const button = event.target.closest('button');
@@ -307,7 +321,7 @@ export function createLibraryView({ books, currentId, open, favorite, remove, ad
     const next = list.children[Math.max(0, Math.min(index, list.children.length - 1))];
     (next?.querySelector('[data-actions]') || byId(books().length ? 'empty-reset' : 'empty-add')).focus({preventScroll:true});
   }
-  return { refresh, remember, message, added, removed,
+  return { refresh, cancelMotion:motion.cancel, remember, message, added, removed,
     focus:() => query.focus(),
     escape() {
       if (!query.value) return back();

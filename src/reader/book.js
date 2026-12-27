@@ -1,3 +1,5 @@
+import { clearCue } from './cues.js';
+import { syncImmersion } from './immersion.js';
 import { createLatestTaskQueue } from '../epub-navigation.js';
 import { openCbz } from '../formats/cbz.js';
 import { findEpubAnchor } from '../formats/epub-layout.js';
@@ -21,6 +23,7 @@ import {
 import { findBook, readingPaused, state } from './state.js';
 
 export function resetReader() {
+  clearCue();
   jumps.clear();
   state.tracker?.destroy();
   state.tracker = null;
@@ -34,6 +37,7 @@ export function resetReader() {
   state.tocNavigationSequence += 1;
   state.pendingTocNavigation = null;
   state.ready = false;
+  syncImmersion();
   state.searchSequence++;
   state.searchQuery = '';
   state.epubTextCache = new Map();
@@ -165,6 +169,7 @@ export async function openBook(id) {
     record.lastRead = Date.now();
     if (!record.status || (record.status === 'unread' && !record.manualUnread)) record.status = 'reading';
     state.ready = true;
+    syncImmersion();
     if (record.format === 'pdf') void indexPdf(sequence).catch(error => console.warn('PDF indexing',error));
     resetReadingClock();
     renderLibrary();
