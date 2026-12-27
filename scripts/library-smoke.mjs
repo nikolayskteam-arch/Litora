@@ -231,6 +231,21 @@ try {
   await page.click('#open-library');
   await page.waitForSelector('#catalog-query');
   assert.ok(await stableCard.evaluate(node => node.isConnected), 'catalog discarded an unchanged card on return');
+  await page.focus('#catalog-return');
+  await page.keyboard.press('Control+f');
+  assert.ok(await page.locator('#catalog-query').evaluate(el => el === document.activeElement));
+  await page.fill('#catalog-query','Северный');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.inputValue('#catalog-query'),'');
+  assert.ok(await page.isVisible('#library-view'));
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#library-view',{state:'hidden'});
+  assert.equal(await page.locator('#reader-viewport').evaluate(el=>el.scrollTop),position);
+  assert.deepEqual(await page.evaluate(()=>window.reads),['demo-book-0']);
+  console.log('PASS catalog shortcuts clear the query, then return to the same reader position');
+
+  await page.click('#open-library');
+  await page.waitForSelector('#catalog-query');
   await page.evaluate(()=>document.querySelector('#toast').classList.remove('show'));
   for (const [theme,width,height,layout] of [
     ['dark',1440,940,'grid'],['light',1050,680,'list'],['sepia',1050,680,'grid']
@@ -242,7 +257,7 @@ try {
       const el = document.querySelector(id);
       return el.scrollWidth <= el.clientWidth+1;
     })), 'no horizontal overflow: '+theme);
-    await page.screenshot({path:'catalog-previews/'+theme+'-'+layout+'.png'});
+    await page.screenshot({path:'catalog-previews/'+theme+'-'+layout+'.png',animations:'disabled'});
   }
   const first = await page.locator('.catalog-card').first().elementHandle();
   await page.click('#catalog-more');
