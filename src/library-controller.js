@@ -183,7 +183,8 @@ function switchView(view) {
     resetReadingClock();
     state.tracker?.cancel();
     renderLibrary();
-    $('open-library').focus({preventScroll:true});
+    const destination = state.settings.immersion && state.ready ? 'reader-view' : 'open-library';
+    $(destination).focus({preventScroll:true});
     reveal($('reader-view'),{from:.55});
     flyCover(openingCover,false);
   }

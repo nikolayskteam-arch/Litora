@@ -6,13 +6,23 @@ import { persistState } from './session.js';
 
 const idleMs = 4000;
 let timer, pointerDown = false;
+
+function focusedPanelControl() {
+  const active = document.activeElement;
+  return active?.closest('.sidebar,.topbar,.reader-footer') ? active : null;
+}
+
 function schedule() {
   clearTimeout(timer);
   if (!state.settings.immersion || !state.ready || readingPaused() || document.hidden) return;
   timer = setTimeout(() => {
     if (pointerDown || !state.ready || readingPaused() || !state.settings.immersion) return;
     if (document.querySelector('dialog[open], #selection-bar.show, #library-save-error:not([hidden])')) return;
-    if (document.activeElement?.matches('input,select,textarea,button:focus-visible:not(#immersion),[role="slider"]:focus-visible')) return;
+    const control = focusedPanelControl();
+    if (control?.matches('input,select,textarea,:focus-visible')) return;
+    // Opacity and pointer-events do not stop Space or Enter from activating
+    // a button left focused by the mouse. Keep keyboard navigation visible.
+    control?.blur();
     document.body.classList.add('immersed');
   }, idleMs);
 }
@@ -34,9 +44,8 @@ export function syncImmersion() {
 function toggle() {
   if (!state.ready || readingPaused() || document.querySelector('dialog[open]')) return;
   state.settings.immersion = !state.settings.immersion;
-  if (state.settings.immersion && document.activeElement?.matches('.topbar button,.sidebar button')) {
-    document.activeElement.blur();
-  }
+  const control = focusedPanelControl();
+  if (state.settings.immersion && !control?.matches('input,select,textarea')) control?.blur();
   syncImmersion();
   persistState();
 }
