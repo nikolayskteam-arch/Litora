@@ -394,4 +394,55 @@ export async function checkRegressions(browser) {
     await open(p, 0);
     assert.equal(await p.inputValue('#book-status'), 'unread');
   });
+  await test('15. Лимит цитаты виден в окне сохранения, черновик остаётся', async () => {
+    const p = await load({ txt: sample });
+    await select(p, '#reader');
+    await p.fill('#bookmark-note', 'Моя заметка');
+    await p.click('#bookmark-confirm');
+    assert.match(await p.innerText('#bookmark-modal[open] #bookmark-error'), /12 000/);
+    assert.equal(await p.inputValue('#bookmark-note'), 'Моя заметка');
+    assert.equal(await p.evaluate(() => window.writes.txt?.bookmarks.length), 0);
+  });
+  await test('16. При перелистывании с клавиатуры не накапливается смещение колонок', async () => {
+    const p = await load({ txt: sample }, {}, { readingMode: 'pages' });
+    await p.waitForSelector('#reader.page-mode');
+    await p.evaluate(() => document.activeElement?.blur());
+    const measure = () => p.locator('#reader').evaluate((reader) => {
+      const left = reader.getBoundingClientRect().left;
+      const lines = [...reader.querySelectorAll('p')].flatMap((node) => [...node.getClientRects()]);
+      const line = lines.find((rect) => rect.right > left && rect.left < left + reader.clientWidth);
+      return [reader.scrollLeft / reader.clientWidth, line?.left - left];
+    });
+    const [start, inset] = await measure();
+    assert.equal(start, 0);
+    assert.ok(inset > 0);
+    let at = 0;
+    for (const key of [...Array(8).fill('ArrowRight'), 'PageDown', 'Space', 'Shift+Space', 'PageUp', 'ArrowLeft']) {
+      await p.keyboard.press(key);
+      at += ['ArrowLeft', 'PageUp', 'Shift+Space'].includes(key) ? -1 : 1;
+      assert.deepEqual(await measure(), [at, inset], key);
+    }
+  });
+  await test('17. Последний клик по главе, возврат и отключение эффектов', async () => {
+    const p = await load({ txt: [1, 2, 3].map((n) => 'Глава ' + n + '\n\n' + sample).join('\n\n') });
+    await p.emulateMedia({ reducedMotion: 'no-preference' });
+    await p.waitForSelector('[data-toc-index="2"]');
+    const before = await p.evaluate(() => {
+      const toc = document.querySelectorAll('.toc-item');
+      toc[1].click();
+      toc[2].click();
+      return document.getElementById('reader-viewport').scrollTop;
+    });
+    assert.equal(before, 0);
+    await p.waitForSelector('[data-toc-index="2"].active');
+    await p.waitForFunction(() => !document.documentElement.dataset.chapter);
+    await p.click('#jump-back');
+    await p.waitForSelector('[data-toc-index="0"].active');
+    assert.ok(await p.isDisabled('#jump-back'));
+    await p.emulateMedia({ reducedMotion: 'reduce' });
+    await p.waitForSelector('body[data-motion="off"]');
+    await p.click('[data-toc-index="1"]');
+    await p.waitForSelector('[data-toc-index="1"].active');
+    assert.equal(await p.getAttribute('html', 'data-chapter'), null);
+  });
 }

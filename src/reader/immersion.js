@@ -50,9 +50,12 @@ function toggle() {
   persistState();
 }
 
-function interrupt() {
+function interrupt(event) {
   cancelFlight();
-  clearCue();
+  const keepChapter = event.type === 'resize' ||
+    (event.target.closest?.('.toc-item') && (event.type !== 'keydown' || ['Enter',' '].includes(event.key))) ||
+    (event.type === 'keydown' && ['Shift','Control','Alt','Meta'].includes(event.key));
+  clearCue({keepChapter});
 }
 
 // EPUB frames have their own input events.

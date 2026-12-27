@@ -4,7 +4,8 @@ import { displayEpubPositionNow, displayEpubTocTarget } from '../formats/epub-di
 import { createJumpHistory } from '../jump-history.js';
 import { scrollBehavior } from './appearance.js';
 import { $, toast } from './dom.js';
-import { markPassage, changeChapter } from './cues.js';
+import { clearCue, markPassage } from './cues.js';
+import { transitionChapter } from './chapter-transition.js';
 import { selectChapter } from './panels.js';
 import { getReaderScrollTarget, manualInput, stopAutoScroll, wheelMotion } from './scroll.js';
 import { clearEpubSelection } from './selection.js';
@@ -24,22 +25,23 @@ export async function displayEpubPosition(rendition, cfi, options = {}) {
   return result?.superseded ? undefined : result;
 }
 
-export function scrollToBookTarget(target, origin, align) {
+export function scrollToBookTarget(target, origin, align, instant=false) {
   const surface = getReaderScrollTarget();
   const horizontal = state.isPageMode;
   const edge = horizontal ? 'left' : 'top';
   const start = horizontal ? surface.scrollLeft : surface.scrollTop;
   const size = horizontal ? surface.clientWidth : surface.clientHeight;
   const maximum = Math.max(0,(horizontal ? surface.scrollWidth : surface.scrollHeight) - size);
-  const inset = align === 'center' ? Math.max(horizontal ? 20 : 24,size/3) : 18;
+  const inset = align === 'center' ? Math.max(24,size/3) : 18;
   const offset = target.getBoundingClientRect()[edge] - surface.getBoundingClientRect()[edge];
-  const position = Math.min(maximum,Math.max(0,start + offset - inset));
+  const destination = horizontal && size ? Math.floor((start+offset)/size)*size : start+offset-inset;
+  const position = Math.min(maximum,Math.max(0,destination));
   const distance = Math.abs(position - start);
   // A repeated click or a destination clamped at the end of the book must
   // neither add an empty step nor clear the Forward stack.
   if (distance > .75) jumps.record(origin);
   wheelMotion.reset();
-  const behavior = distance > 3 * size ? 'instant' : scrollBehavior();
+  const behavior = instant || distance > 3 * size ? 'instant' : scrollBehavior();
   surface.scrollTo({[edge]:position,behavior});
 }
 
@@ -129,10 +131,11 @@ export function attachBookLinks(view,sequence) {
 }
 
 export async function openTocItem(index, link = null) {
-  const origin = captureJump();
+  const origin = state.pendingTocNavigation?.origin ?? captureJump();
   state.tracker?.cancel();
   const item = link ? {href:link} : state.currentToc?.[index];
   if (!item) return;
+  clearCue({keepChapter:true});
   stopAutoScroll();
   clearEpubSelection();
   state.pdfJump = null;
@@ -146,17 +149,17 @@ export async function openTocItem(index, link = null) {
     // The TOC is published as soon as NCX/NAV is ready, which can be before
     // epub.js has finished preparing archive resources and creating a rendition.
     // Preserve the click and run it as soon as the reader is ready.
-    if (state.currentFormat === 'epub' && !state.rendition) {
+    if (state.currentFormat === 'epub' && (!state.rendition || state.resolveEpubRenditionReady)) {
       const renditionReady = state.epubRenditionReady;
       if (!renditionReady) return;
       tocNavigationId = ++state.tocNavigationSequence;
-      state.pendingTocNavigation = { id: tocNavigationId, index };
+      state.pendingTocNavigation = { id: tocNavigationId, index, origin };
       const ready = await renditionReady;
       if (
         !ready ||
         state.pendingTocNavigation?.id !== tocNavigationId ||
         renditionReady !== state.epubRenditionReady ||
-        state.currentToc?.[index] !== item ||
+        (!link && state.currentToc?.[index] !== item) ||
         !state.rendition ||
         !state.epub
       ) return;
@@ -168,9 +171,10 @@ export async function openTocItem(index, link = null) {
       const queue = state.epubNavigationQueue;
       if (tocNavigationId === null) {
         tocNavigationId = ++state.tocNavigationSequence;
-        state.pendingTocNavigation = { id: tocNavigationId, index };
+        state.pendingTocNavigation = { id: tocNavigationId, index, origin };
       }
-      const task = queue.enqueue(async isCurrent => {
+      queue.invalidate();
+      await transitionChapter(() => queue.enqueue(async isCurrent => {
         console.info('Litora: TOC task started', { index, href: item.href });
         const rendition = state.rendition;
         const book = state.epub;
@@ -182,10 +186,8 @@ export async function openTocItem(index, link = null) {
         if (!positioned || !stillCurrent() || (!link && state.currentToc?.[index] !== item)) return;
         recordEpubJump(origin);
         if (!link) selectChapter(index);
-        changeChapter();
         console.info('Litora: TOC task completed', { index, href: item.href });
-      });
-      await task;
+      }));
       return;
     }
 
@@ -207,10 +209,13 @@ export async function openTocItem(index, link = null) {
       return;
     }
 
-    scrollToBookTarget(target,origin,'start');
-    changeChapter();
-    selectChapter(index);
-    state.tracker?.capture();
+    await transitionChapter(instant => {
+      if (!target.isConnected || state.currentToc?.[index] !== item) return;
+      state.tracker?.cancel();
+      scrollToBookTarget(target,origin,'start',instant);
+      selectChapter(index);
+      state.tracker?.capture();
+    });
   } catch (err) {
     if (tocNavigationId !== null && state.pendingTocNavigation?.id !== tocNavigationId) return;
     console.error('Litora: TOC navigation failed', { index, item, format: state.currentFormat }, err);
@@ -238,9 +243,14 @@ export function bindNavigation() {
       $('reader').querySelector('a[name="' + CSS.escape(id) + '"]'));
     if (!target || !manualInput()) return;
     const origin = captureJump();
-    changeChapter();
-    target.scrollIntoView({ block:'start', inline:'start', behavior:'instant' });
-    const surface = getReaderScrollTarget();
-    if (origin && (origin.top !== surface.scrollTop || origin.left !== surface.scrollLeft)) jumps.record(origin);
+    clearCue();
+    void transitionChapter(() => {
+      if (!target.isConnected) return;
+      state.tracker?.cancel();
+      if (state.isPageMode) return scrollToBookTarget(target,origin,'start',true);
+      target.scrollIntoView({ block:'start', inline:'start', behavior:'instant' });
+      const surface = getReaderScrollTarget();
+      if (origin && (origin.top !== surface.scrollTop || origin.left !== surface.scrollLeft)) jumps.record(origin);
+    });
   });
 }

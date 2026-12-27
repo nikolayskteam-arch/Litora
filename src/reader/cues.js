@@ -1,9 +1,11 @@
 import { level, moving, play, reveal, stopEffect } from '../motion.js';
+import { stopChapterTransition } from './chapter-transition.js';
 import { $ } from './dom.js';
 import { readingPaused, state } from './state.js';
 
 let cue, pending;
-export function clearCue() {
+export function clearCue({ keepChapter=false } = {}) {
+  if (!keepChapter) stopChapterTransition();
   cancelAnimationFrame(pending);
   if (cue) stopEffect(cue);
   stopEffect($('reader-viewport'));
@@ -23,15 +25,10 @@ function draw(bounds, frames, duration, type='') {
   }});
 }
 
-export function changeChapter() {
-  clearCue();
-  if (!readingPaused()) reveal($('reader-viewport'),{from:.64,duration:210});
-}
-
 // A shadow at the page edge, outside the measured columns and EPUB frames.
 export function turnPage(direction) {
-  if (!moving()) return changeChapter();
   clearCue();
+  if (!moving()) return reveal($('reader-viewport'),{from:.64,duration:120});
   const box = $('reader-viewport').getBoundingClientRect();
   const width = Math.min(115,box.width*.14);
   const x = direction > 0 ? box.right-width : box.left;

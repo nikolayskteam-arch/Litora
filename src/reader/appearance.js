@@ -1,3 +1,4 @@
+import { stopChapterTransition } from './chapter-transition.js';
 import { setIcon } from '../icons.js';
 import { setMotion, moving, reveal } from '../motion.js';
 import { $ } from './dom.js';
@@ -8,6 +9,7 @@ export const useMotion = () => currentSettings().smoothScrolling && !reducedMoti
 export const scrollBehavior = () => useMotion() ? 'smooth' : 'instant';
 
 export function syncMotion() {
+  if (reducedMotion.matches || state.settings.motion === 'off') stopChapterTransition(false);
   setMotion(state.settings.motion, reducedMotion.matches);
   $('motion-hint').textContent = reducedMotion.matches
     ? 'Эффекты отключены системной настройкой уменьшения движения.'
