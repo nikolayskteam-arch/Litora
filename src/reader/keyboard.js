@@ -2,6 +2,7 @@ import { turnPage } from './cues.js';
 import { displayEpub } from '../formats/epub-display.js';
 import { waitForEpubLayout } from '../formats/epub-layout.js';
 import { scrollBehavior } from './appearance.js';
+import { columnLayout } from './columns.js';
 import { toast } from './dom.js';
 import { jumps } from './navigation.js';
 import { getReaderScrollAxis, getReaderScrollTarget, manualInput, scrollReaderBy } from './scroll.js';
@@ -17,10 +18,7 @@ async function moveReaderPage(direction) {
     } else {
       const target = getReaderScrollTarget();
       if (state.isPageMode) {
-        const width = Math.max(1,target.clientWidth);
-        const position = target.scrollLeft / width;
-        const page = direction > 0 ? Math.floor(position) : Math.ceil(position);
-        target.scrollTo({left:(page+direction)*width,behavior:scrollBehavior()});
+        target.scrollTo({left:columnLayout(target).turn(direction),behavior:scrollBehavior()});
       } else {
         scrollReaderBy(0, Math.max(1,target.clientHeight * .85) * direction);
       }

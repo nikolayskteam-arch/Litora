@@ -445,4 +445,31 @@ export async function checkRegressions(browser) {
     await p.waitForSelector('[data-toc-index="1"].active');
     assert.equal(await p.getAttribute('html', 'data-chapter'), null);
   });
+  await test('18. На широком экране глава из правой колонки открывается слева', async () => {
+    const sections = Array.from({ length: 10 }, (_, i) =>
+      '<section><title><p>Глава ' + (i + 1) + '</p></title><p>Текст</p></section>').join('');
+    for (const [width, count] of [[1920, 2], [2190, 3]]) {
+      const p = await load({ fb2: '<FictionBook><body>' + sections + '</body></FictionBook>' },
+        {}, { readingMode: 'pages', textWidth: 520 });
+      await p.setViewportSize({ width, height: 820 });
+      await p.waitForFunction(() => document.getElementById('reader').clientWidth > 1500);
+      await p.click('[data-toc-index="1"]');
+      await p.waitForFunction(() => !document.documentElement.dataset.chapter);
+      const measure = () => p.locator('#reader').evaluate((reader) => ({
+        width: reader.clientWidth,
+        left: reader.scrollLeft,
+        inset: reader.children[1].getBoundingClientRect().left - reader.getBoundingClientRect().left,
+        active: document.querySelector('.toc-item.active')?.dataset.tocIndex,
+      }));
+      const start = await measure();
+      assert.equal(start.active, '1');
+      assert.ok(Math.abs(start.left - start.width / count) <= 1);
+      assert.ok(Math.abs(start.inset - 55) <= 1);
+      await p.evaluate(() => document.activeElement?.blur());
+      await p.keyboard.press('PageDown');
+      assert.equal((await measure()).left, start.left + start.width);
+      await p.keyboard.press('PageUp');
+      assert.equal((await measure()).left, start.left);
+    }
+  });
 }

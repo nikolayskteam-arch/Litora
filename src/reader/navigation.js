@@ -3,6 +3,7 @@ import { resolveEpubLink } from '../epub-navigation.js';
 import { displayEpubPositionNow, displayEpubTocTarget } from '../formats/epub-display.js';
 import { createJumpHistory } from '../jump-history.js';
 import { scrollBehavior } from './appearance.js';
+import { columnLayout } from './columns.js';
 import { $, toast } from './dom.js';
 import { clearCue, markPassage } from './cues.js';
 import { transitionChapter } from './chapter-transition.js';
@@ -34,7 +35,7 @@ export function scrollToBookTarget(target, origin, align, instant=false) {
   const maximum = Math.max(0,(horizontal ? surface.scrollWidth : surface.scrollHeight) - size);
   const inset = align === 'center' ? Math.max(24,size/3) : 18;
   const offset = target.getBoundingClientRect()[edge] - surface.getBoundingClientRect()[edge];
-  const destination = horizontal && size ? Math.floor((start+offset)/size)*size : start+offset-inset;
+  const destination = horizontal ? columnLayout(surface).start(start+offset) : start+offset-inset;
   const position = Math.min(maximum,Math.max(0,destination));
   const distance = Math.abs(position - start);
   // A repeated click or a destination clamped at the end of the book must
