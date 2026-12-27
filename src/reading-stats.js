@@ -1,4 +1,4 @@
-import { moving, reveal, play } from './motion.js';
+import { moving, reveal } from './motion.js';
 
 const pad = n => String(n).padStart(2,'0');
 export function dayKey(date) {
@@ -91,15 +91,8 @@ function showNumber(node, value) {
     const digit = document.createElement('span');
     digit.className = 'stat-digit';
     digit.textContent = char;
-    const mask = document.createElement('i');
-    mask.setAttribute('aria-hidden','true');
-    const strip = document.createElement('span');
-    mask.append(strip);
-    strip.dataset.steps = Array.from({length:Number(char)+1},(_,i)=>i).join('\n');
-    digit.append(mask);
-    play(strip,[{transform:'translateY(0)'},{transform:'translateY(-'+char+'em)'}],360,{
-      delay,cleanup:()=>mask.remove()
-    });
+    digit.dataset.steps = Array.from({length:Number(char)+1},(_,i)=>i).join('\n');
+    digit.style.setProperty('--delay',delay+'ms');
     delay += 24;
     return digit;
   }));

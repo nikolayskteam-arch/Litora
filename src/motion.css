@@ -72,13 +72,17 @@ body:is([data-motion=standard],[data-motion=expressive]) {
 .toc-item.active { position:relative; box-shadow:none }
 .toc-item.active::before { content:""; position:absolute; left:0; inset-block:4px; background:var(--gold); width:2px; border-radius:2px }
 .progress-track.seeking .progress-value { transition:none!important }
-.stat-digit { display:inline-block; position:relative; line-height:1; vertical-align:baseline }
-.stat-digit i {
-  position:absolute; inset:0; overflow:clip; font-style:normal;
-  background:var(--panel-2); pointer-events:none; line-height:1;
+/* Keep the copyable counter as plain inline text, including mid-animation. */
+.stat-digit { display:inline-block; position:relative; line-height:1; overflow:clip; vertical-align:baseline }
+body:is([data-motion=standard],[data-motion=expressive]) .stat-digit::before {
+  content:attr(data-steps) / ""; white-space:pre; pointer-events:none; position:absolute;
+  top:0; left:0; width:100%; background:var(--panel-2);
+  animation:litora-roll .36s var(--ease) var(--delay) backwards; opacity:0;
 }
-.stat-digit i span { display:block }
-.stat-digit i span::before { content:attr(data-steps); white-space:pre }
+@keyframes litora-roll {
+  from { opacity:1; transform:translateY(0) }
+  to { opacity:1; transform:translateY(calc(1em - 100%)) }
+}
 #stats-authors li { position:relative }
 #stats-authors li::after {
   content:""; position:absolute; bottom:0; left:0; height:2px;
