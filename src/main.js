@@ -1,6 +1,9 @@
 import './reading-tools.css';
 import './style.css';
 import './library.css';
+import './motion.css';
+import { bindIcons } from './icons.js';
+import { bindImmersion } from './reader/immersion.js';
 
 import {
   askDelete, bindLibrary, catalog, exportBackup, importBackup, pickBooks, setUndo,
@@ -148,6 +151,8 @@ function bindAppControls() {
   window.litora.onMenuAction(handleMenuAction);
 }
 
+bindIcons();
+bindImmersion();
 bindScrolling();
 bindBookmarks();
 bindNavigation();

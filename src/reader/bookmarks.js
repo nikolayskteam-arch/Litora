@@ -10,6 +10,8 @@ import {
 } from './selection.js';
 import { flushState, persistState } from './session.js';
 import { state } from './state.js';
+import { icon } from '../icons.js';
+import { markPassage } from './cues.js';
 
 function makeId() { return crypto.randomUUID ? crypto.randomUUID() : `b-${Date.now()}-${Math.random().toString(16).slice(2)}`; }
 
@@ -91,7 +93,7 @@ async function saveBookmark() {
   }
   renderSidePanel();
   updateProgress();
-  toast('Закладка сохранена');
+  toast('Закладка сохранена',true);
 }
 
 async function recoverPdfSpan(mark) {
@@ -147,6 +149,7 @@ export async function jumpToBookmark(id) {
         const selection = range.startContainer.ownerDocument.getSelection();
         selection?.removeAllRanges();
         selection?.addRange(range);
+        markPassage(range);
       }
       recordEpubJump(origin);
       addEpubAnnotation(bm);
@@ -183,6 +186,7 @@ export async function jumpToBookmark(id) {
   scrollToBookTarget(range,origin,'center');
   window.getSelection()?.removeAllRanges();
   window.getSelection()?.addRange(range);
+  markPassage(range);
 }
 
 export function deleteBookmark(id) {
@@ -207,6 +211,7 @@ function configureBookmarkDialog(bookmark) {
   $('bookmark-title').textContent = bookmark ? 'Изменить заметку' : 'Сохранить закладку';
   $('bookmark-fields').classList.toggle('hidden', Boolean(bookmark));
   $('bookmark-confirm').textContent = bookmark ? 'Сохранить заметку' : 'Сохранить закладку';
+  $('bookmark-confirm').append(' ',icon('forward'));
   $('bookmark-error').textContent = '';
 }
 
@@ -235,7 +240,7 @@ async function saveBookmarkNote(bookmark) {
     await flushState();
     if (state.editingNote === bookmark) $('bookmark-modal').close('save');
     renderSidePanel();
-    toast('Заметка обновлена');
+    toast('Заметка обновлена',true);
   } catch (err) {
     bookmark.note = previous;
     const message = err.message || 'Не удалось обновить заметку';

@@ -10,6 +10,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   readingMode: 'continuous',
   scrollSpeed: 1,
   smoothScrolling: true,
+  motion: 'standard',
+  immersion: false,
   autoScrollSpeed: 60
 });
 const SUPPORTED_FORMATS = new Set(['epub','fb2','mobi','txt','pdf','cbz','docx','rtf','md','markdown','html','htm']);
@@ -29,6 +31,8 @@ function cleanSettings(input = {}) {
     readingMode: value.readingMode === 'pages' ? 'pages' : 'continuous',
     scrollSpeed: [0.75, 1, 1.5, 2].includes(Number(value.scrollSpeed)) ? Number(value.scrollSpeed) : DEFAULT_SETTINGS.scrollSpeed,
     smoothScrolling: typeof value.smoothScrolling === 'boolean' ? value.smoothScrolling : DEFAULT_SETTINGS.smoothScrolling,
+    motion: ['off','minimal','standard','expressive'].includes(value.motion) ? value.motion : DEFAULT_SETTINGS.motion,
+    immersion: value.immersion === true,
     autoScrollSpeed: finiteNumber(value.autoScrollSpeed, DEFAULT_SETTINGS.autoScrollSpeed, 20, 240)
   };
 }

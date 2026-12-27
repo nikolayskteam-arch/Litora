@@ -1,8 +1,10 @@
+import { watchReadingInput } from './immersion.js';
 import { resolveEpubLink } from '../epub-navigation.js';
 import { displayEpubPositionNow, displayEpubTocTarget } from '../formats/epub-display.js';
 import { createJumpHistory } from '../jump-history.js';
 import { scrollBehavior } from './appearance.js';
 import { $, toast } from './dom.js';
+import { markPassage, changeChapter } from './cues.js';
 import { selectChapter } from './panels.js';
 import { getReaderScrollTarget, manualInput, stopAutoScroll, wheelMotion } from './scroll.js';
 import { clearEpubSelection } from './selection.js';
@@ -82,6 +84,7 @@ async function restoreJump(point) {
       target.scrollTo({top:point.top,left:point.left,behavior:'instant'});
     }
     state.tracker.cancel();
+    markPassage(point.anchor?.range,point.anchor?.offset);
     return true;
   } catch {
     if (sequence===state.openSequence) toast('Не удалось вернуться к этому месту');
@@ -108,6 +111,7 @@ export function attachBookLinks(view,sequence) {
   const doc = view.contents?.document;
   if (!doc) return;
   listenHistoryMouse(doc);
+  watchReadingInput(doc);
   doc.addEventListener('selectionchange', () => {
     if (state.pendingEpubSelection === doc && doc.getSelection()?.isCollapsed) clearEpubSelection();
   });
@@ -178,6 +182,7 @@ export async function openTocItem(index, link = null) {
         if (!positioned || !stillCurrent() || (!link && state.currentToc?.[index] !== item)) return;
         recordEpubJump(origin);
         if (!link) selectChapter(index);
+        changeChapter();
         console.info('Litora: TOC task completed', { index, href: item.href });
       });
       await task;
@@ -203,6 +208,7 @@ export async function openTocItem(index, link = null) {
     }
 
     scrollToBookTarget(target,origin,'start');
+    changeChapter();
     selectChapter(index);
     state.tracker?.capture();
   } catch (err) {
@@ -232,6 +238,7 @@ export function bindNavigation() {
       $('reader').querySelector('a[name="' + CSS.escape(id) + '"]'));
     if (!target || !manualInput()) return;
     const origin = captureJump();
+    changeChapter();
     target.scrollIntoView({ block:'start', inline:'start', behavior:'instant' });
     const surface = getReaderScrollTarget();
     if (origin && (origin.top !== surface.scrollTop || origin.left !== surface.scrollLeft)) jumps.record(origin);

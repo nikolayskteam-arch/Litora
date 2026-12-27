@@ -1,6 +1,6 @@
 import { isEpubPaginatedFlow } from '../epub-navigation.js';
 import { createScrollMotion, handleWheel } from '../scroll-motion.js';
-import { reducedMotion, scrollBehavior, useMotion } from './appearance.js';
+import { syncMotion, reducedMotion, scrollBehavior, useMotion } from './appearance.js';
 import { $ } from './dom.js';
 import { updateAutoScrollButton } from './panels.js';
 import { currentSettings, readingPaused, state } from './state.js';
@@ -103,6 +103,7 @@ function startAutoScroll() {
 
 export function bindScrolling() {
   reducedMotion.addEventListener('change', () => {
+    syncMotion();
     wheelMotion.reset();
     document.body.classList.toggle('smooth-scroll', useMotion());
   });

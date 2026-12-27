@@ -1,3 +1,5 @@
+import { setIcon } from '../icons.js';
+import { setMotion, moving, reveal } from '../motion.js';
 import { $ } from './dom.js';
 import { currentSettings, state } from './state.js';
 
@@ -5,8 +7,17 @@ export const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)
 export const useMotion = () => currentSettings().smoothScrolling && !reducedMotion.matches;
 export const scrollBehavior = () => useMotion() ? 'smooth' : 'instant';
 
+export function syncMotion() {
+  setMotion(state.settings.motion, reducedMotion.matches);
+  $('motion-hint').textContent = reducedMotion.matches
+    ? 'Эффекты отключены системной настройкой уменьшения движения.'
+    : 'В минимальном режиме остаются только плавные изменения прозрачности.';
+}
+
 export function syncSettingsControls() {
   const s = currentSettings();
+  $('setting-motion').value = state.settings.motion || 'standard';
+  $('setting-immersion').checked = !!state.settings.immersion;
   $('setting-theme').value = s.theme;
   $('setting-font').value = s.fontFamily;
   $('setting-size').value = s.fontSize;
@@ -24,7 +35,12 @@ export function syncSettingsControls() {
 
 export function applySettings() {
   const s = currentSettings();
+  syncMotion();
+  if (state.rendition && moving() && document.body.dataset.theme !== s.theme) {
+    reveal($('reader-viewport'),{from:.55,duration:190});
+  }
   document.body.dataset.theme = s.theme;
+  setIcon($('theme-cycle'),s.theme === 'dark' ? 'moon' : 'sun');
   document.body.classList.toggle('smooth-scroll', useMotion());
   const root = document.documentElement;
   root.style.setProperty('--font-size', `${s.fontSize}px`);

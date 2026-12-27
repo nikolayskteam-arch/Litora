@@ -5,6 +5,7 @@ import { displayEpubPosition, scrollToBookTarget } from './navigation.js';
 import { updateProgress } from './panels.js';
 import { stopAutoScroll } from './scroll.js';
 import { readingPaused, state } from './state.js';
+import { markPassage } from './cues.js';
 
 export function resetSearch() {
   state.searchSequence++;
@@ -116,6 +117,7 @@ async function searchBook() {
       const selection = range?.startContainer.ownerDocument.getSelection();
       if (selection) { selection.removeAllRanges(); selection.addRange(range); }
       if (range) {
+        markPassage(range);
         const quote = range.toString().trim();
         if (quote) {
           const prefix = range.startContainer.textContent?.slice(Math.max(0,range.startOffset-60),range.startOffset) || '';
@@ -131,6 +133,7 @@ async function searchBook() {
       scrollToBookTarget(hit,null,'center');
       window.getSelection()?.removeAllRanges();
       window.getSelection()?.addRange(hit);
+      markPassage(hit);
     }
     $('footer-status').textContent = `Совпадение ${state.searchIndex + 1} из ${hits.length}`;
   } catch (err) {

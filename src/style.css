@@ -146,7 +146,7 @@ button:disabled,input:disabled{opacity:.42;cursor:not-allowed}
 .progress-track:focus-visible{outline:1px solid var(--gold);outline-offset:3px}
 .progress-track.disabled{cursor:default;opacity:.7}
 .progress-value{position:relative;z-index:1;height:3px;width:100%;transform-origin:left;transform:scaleX(0);background:var(--gold);border-radius:5px}
-.smooth-scroll .progress-value{transition:transform .12s ease-out}
+body:is([data-motion="standard"],[data-motion="expressive"]) .progress-value{transition:transform .12s ease-out}
 .progress-track.seeking .progress-value{width:var(--seek-preview)!important;transform:none!important;transition:none}
 .modal{width:min(560px,calc(100vw - 32px));border:1px solid var(--line);border-radius:15px;background:var(--sidebar);color:var(--text);padding:0;box-shadow:var(--shadow)}
 .modal::backdrop{background:#06090fbd;backdrop-filter:blur(4px)}

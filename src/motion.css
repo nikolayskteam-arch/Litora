@@ -1,0 +1,138 @@
+/* UI geometry is shared across motion levels, including immersion. */
+.icon {
+  display:inline-block; vertical-align:middle; width:17px; height:17px; flex:none;
+  fill:none; stroke:currentColor; stroke-width:1.75; stroke-linejoin:round;
+  stroke-linecap:round; pointer-events:none;
+}
+.catalog-cover { pointer-events:none }
+#undo-delete .icon { width:14px; height:14px }
+.icon-dots,.icon-pause { stroke-width:3.2 }
+.icon-star { width:20px; height:20px }
+.book-fav .icon, .quiet-button .icon, .bookmark-remove .icon, .search-box .icon { width:14px; height:14px }
+.book-fav .icon-star,[aria-pressed=true] .icon-star { fill:currentColor }
+#immersion[aria-pressed=true] { color:var(--gold); background:var(--panel-2); border-color:var(--line) }
+.tool-button,.modal-x,.catalog-star,.catalog-options { display:inline-grid; place-items:center }
+.toolbar .tool-button { padding-inline:6px }
+.toast .icon-check { color:var(--gold); margin-right:8px }
+body { --ease:cubic-bezier(.2,.8,.25,1); --enter:185ms; --lift:-3px; --turn:0deg; --fade:120ms }
+body[data-motion=expressive] { --enter:260ms; --lift:-6px; --turn:-1deg; --fade:180ms }
+body[data-motion=minimal] { --enter:110ms; --fade:95ms }
+body:is([data-motion=standard],[data-motion=expressive]) {
+  & :is(button,.book-item) {
+    transition:background-color var(--fade),color var(--fade),border-color var(--fade),transform var(--fade) var(--ease);
+  }
+  & :is(.tool-button,.modal-x,.primary-button,.secondary-button,.catalog-star,.catalog-action,.add-book-btn):enabled:active {
+    transform:scale(.94);
+  }
+  & .setting-check input::before { transition:transform var(--enter) var(--ease) }
+  & .icon { transition:transform var(--enter) var(--ease) }
+  & #open-settings:hover .icon { transform:rotate(36deg) }
+  & :is(.primary-button,#jump-forward):enabled:hover .icon { transform:translateX(2px) }
+  & #jump-back:enabled:hover .icon { transform:translateX(-2px) }
+  & :is(#theme-cycle,#auto-scroll-toggle,#fullscreen) .icon { animation:litora-icon var(--enter) var(--ease) }
+  & .toast.show .icon-check path { stroke-dasharray:26; animation:litora-check .32s ease-out }
+  & .catalog-cover:not(.floating-cover) { transition:translate var(--enter) var(--ease),rotate var(--enter) var(--ease),box-shadow var(--enter) }
+  & [data-layout=grid] .catalog-open:is(:hover,:focus-visible) .catalog-cover {
+    translate:0 var(--lift); rotate:var(--turn); box-shadow:0 12px 24px #0004;
+  }
+  & .side-tabs::after { transition:transform var(--enter) var(--ease) }
+  & .toc-item.active::before { animation:litora-chapter var(--enter) var(--ease) }
+  & :is(.selection-bar.show,.bookmark-note[open] p,#book-actions:popover-open,#undo-panel:not([hidden])) { animation:litora-pop var(--enter) var(--ease) }
+  & :is(.app-shell,.main-area,.reader-viewport,.reader,.chapter-heading) {
+    transition:background-color var(--enter),color var(--enter);
+  }
+  & .toast { transition:opacity var(--fade),transform var(--enter) var(--ease) }
+  & .modal:not([open]) { transform:translateY(7px) scale(.978) }
+  & #stats-authors li::after { animation:litora-bar .46s var(--ease) both }
+  & .stats-grid [data-level] { animation:litora-cell .28s var(--ease) var(--delay,0s) backwards }
+}
+@keyframes litora-icon { from { opacity:.2; transform:rotate(-18deg) scale(.75) } }
+@keyframes litora-check { from { stroke-dashoffset:26 } to { stroke-dashoffset:0 } }
+@keyframes litora-pop { from { opacity:0; transform:translateY(-5px) } }
+@keyframes litora-chapter { from { opacity:.25; transform:translateY(var(--chapter-from,0)) } }
+@keyframes litora-bar { from { transform:scaleX(0) } }
+@keyframes litora-cell { from { opacity:.4; transform:scale(.84) } }
+
+.book-flight,.floating-cover,.reader-cue { position:fixed; pointer-events:none; z-index:12 }
+.book-flight { inset:0; background:radial-gradient(ellipse at 60% 48%,var(--reader-bg),transparent 82%) }
+.floating-cover { margin:0; box-shadow:0 16px 38px #0004 }
+.reader-cue {
+  background:color-mix(in srgb,var(--gold) 22%,transparent);
+  border-left:3px solid var(--gold); border-radius:3px;
+}
+.reader-cue.page-shade { border:none; border-radius:0; background:linear-gradient(90deg,transparent,#0002,#0003) }
+.side-tabs { position:relative; display:grid; grid-template-columns:repeat(3,1fr); gap:0 }
+.side-tab { padding-inline:0 }
+.side-tabs::after {
+  content:""; position:absolute; left:12px; bottom:6px; height:2px; width:calc((100% - 24px) / 3);
+  background:linear-gradient(90deg,transparent 15%,var(--gold) 15% 85%,transparent 85%);
+}
+.side-tabs:has([data-panel=bookmarks].active)::after { transform:translateX(100%) }
+.side-tabs:has([data-panel=details].active)::after { transform:translateX(200%) }
+.toc-item.active { position:relative; box-shadow:none }
+.toc-item.active::before { content:""; position:absolute; left:0; inset-block:4px; background:var(--gold); width:2px; border-radius:2px }
+.progress-track.seeking .progress-value { transition:none!important }
+.stat-digit { display:inline-block; position:relative; line-height:1; vertical-align:baseline }
+.stat-digit i {
+  position:absolute; inset:0; overflow:clip; font-style:normal;
+  background:var(--panel-2); pointer-events:none; line-height:1;
+}
+.stat-digit i span { display:block }
+.stat-digit i span::before { content:attr(data-steps); white-space:pre }
+#stats-authors li { position:relative }
+#stats-authors li::after {
+  content:""; position:absolute; bottom:0; left:0; height:2px;
+  width:var(--share); transform-origin:left; border-radius:1px; background:var(--gold);
+}
+
+.modal,.modal::backdrop {
+  transition:opacity var(--fade), transform var(--enter) var(--ease),
+    display var(--fade) allow-discrete, overlay var(--fade) allow-discrete;
+}
+.modal:not([open]),.modal:not([open])::backdrop { opacity:0; pointer-events:none }
+@starting-style {
+  .modal[open],.modal[open]::backdrop { opacity:0 }
+  body:is([data-motion=standard],[data-motion=expressive]) .modal[open] { transform:translateY(9px) scale(.975) }
+}
+.settings-modal { width:min(600px,calc(100vw - 32px)) }
+.settings-modal .modal-head { margin-bottom:13px }
+.settings-modal .settings-grid { gap:12px 22px }
+.settings-modal .setting-control { gap:5px; font-size:11px; color:var(--text) }
+.settings-modal .setting-check { display:flex; align-self:end; cursor:pointer }
+@media (forced-colors:none) {
+  .settings-modal .setting-check input {
+    appearance:none; cursor:pointer; padding:2px; width:32px; height:18px;
+    background:var(--line); border:1px solid var(--muted); border-radius:12px;
+  }
+  .settings-modal .setting-check input::before {
+    content:""; display:block; width:12px; height:12px;
+    border-radius:50%; background:var(--muted);
+  }
+  .settings-modal .setting-check input:checked { background:var(--gold); border-color:var(--gold) }
+  .settings-modal .setting-check input:checked::before { background:var(--sidebar); transform:translateX(14px) }
+}
+.settings-modal .about-copy { font-size:11px; line-height:1.45; margin:7px 0 0 }
+.settings-modal .modal-actions { margin-top:14px }
+.motion-settings { margin:12px 0 0; padding:8px 14px 12px; border:1px solid var(--line); border-radius:10px }
+.motion-settings legend { color:var(--gold); padding-inline:6px; font-weight:600; font-size:12px }
+@media(max-height:730px) {
+  .settings-modal form { padding:14px 20px }
+  .settings-modal .settings-grid { row-gap:8px }
+  .settings-modal select { height:32px; padding:6px 9px }
+  .settings-modal .modal-actions { margin-top:9px }
+}
+
+body :is(.sidebar,.topbar,.reader-footer) {
+  transition:opacity var(--fade), background-color var(--enter),color var(--enter),border-color var(--enter);
+}
+body.immersed .app-shell { background:var(--reader-bg) }
+body.immersed :is(.sidebar,.topbar,.reader-footer) {
+  opacity:0; pointer-events:none; transition-duration:.35s;
+}
+body[data-motion=minimal] :is(.sidebar,.topbar,.reader-footer,.toast,.modal) { transition:opacity var(--fade) }
+body[data-motion=minimal] .toast { transform:translateX(-50%) }
+body:is([data-motion=off],[data-motion=minimal]) :is(.primary-button:hover,.add-book-btn:hover) { transform:none }
+body[data-motion=off] *,body[data-motion=off] *::before,body[data-motion=off] *::after,
+body[data-motion=off] .modal::backdrop,body[data-motion=minimal] :is(.primary-button,.book-item) {
+  transition:none!important; animation:none!important;
+}

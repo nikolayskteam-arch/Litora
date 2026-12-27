@@ -44,6 +44,7 @@ test('backup round trip restores metadata and exact bytes, including empty books
   const book = await add('А.txt', 'Первая книга'), empty = await add('Пусто.txt', '');
   const state = await store.snapshot();
   const b = state.books.find(x => x.id === book.id);
+  Object.assign(state.settings,{motion:'minimal',immersion:true});
   Object.assign(b, { favorite: true, position: 120, progress: .6, settings: { theme:'sepia' }, bookmarks:[{ quote:'Первая', note:'Заметка' }] });
   await store.save(state);
   const dest = path.join(dir, 'backup.zip');
@@ -57,6 +58,8 @@ test('backup round trip restores metadata and exact bytes, including empty books
   assert.equal(await store.save(state), false);
   assert.equal(restored.books.find(x => x.id === book.id).bookmarks[0].note, 'Заметка');
   assert.equal(restored.books.find(x => x.id === book.id).settings.theme, 'sepia');
+  assert.equal(restored.settings.motion,'minimal');
+  assert.equal(restored.settings.immersion,true);
 });
 
 test('incomplete backup import rolls back files even after the first book was extracted', async t => {

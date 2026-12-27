@@ -1,4 +1,5 @@
-import { applySettings, syncSettingsControls, useMotion } from './appearance.js';
+import { syncImmersion } from './immersion.js';
+import { syncMotion, applySettings, syncSettingsControls, useMotion } from './appearance.js';
 import { $ } from './dom.js';
 import { stopAutoScroll } from './scroll.js';
 import { persistState, restoreReaderPosition, saveProgress } from './session.js';
@@ -36,6 +37,10 @@ function saveSettingsFromDialog() {
     autoScrollSpeed:Number($('setting-auto-scroll-speed').value)
   };
   const previous = currentSettings();
+  state.settings.motion = $('setting-motion').value;
+  state.settings.immersion = $('setting-immersion').checked;
+  syncMotion();
+  syncImmersion();
   const local = { ...state.current?.settings };
   const shared = $('scroll-scope').value === 'all';
   for (const [key, value] of Object.entries(next)) {

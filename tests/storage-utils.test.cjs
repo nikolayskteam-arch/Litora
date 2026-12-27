@@ -7,8 +7,20 @@ const id = 'a4d5e6f7-1234-4567-8910-abcdefabcdef';
 test('settings are whitelisted and clamped', () => {
   assert.deepEqual(cleanSettings({ theme:'bad', fontFamily:'url(javascript:1)', fontSize:999, lineHeight:0, textWidth:1, readingMode:'unknown' }), {
     theme:'dark', fontFamily:'Georgia', fontSize:34, lineHeight:1.2, textWidth:520, readingMode:'continuous',
-    scrollSpeed:1, smoothScrolling:true, autoScrollSpeed:60
+    motion:'standard', immersion:false, scrollSpeed:1, smoothScrolling:true, autoScrollSpeed:60
   });
+});
+
+test('motion and immersion are global preferences independent of scrolling', () => {
+  for (const motion of ['off','minimal','standard','expressive']) {
+    const settings = cleanSettings({motion,immersion:true,smoothScrolling:false});
+    assert.equal(settings.motion,motion);
+    assert.equal(settings.immersion,true);
+    assert.equal(settings.smoothScrolling,false);
+    assert.equal(cleanBookSettings({motion,immersion:true}),null);
+  }
+  assert.equal(cleanSettings({motion:'unknown'}).motion,'standard');
+  assert.equal(cleanSettings({immersion:'false'}).immersion,false);
 });
 
 test('file names cannot escape the books folder or use reserved Windows names', () => {
@@ -46,11 +58,11 @@ test('per-book settings remain partial and do not overwrite global preferences',
 test('reader control preferences are sanitized and retained in global settings', () => {
   assert.deepEqual(cleanSettings({ scrollSpeed:1.5, smoothScrolling:false, autoScrollSpeed:120 }), {
     theme:'dark', fontFamily:'Georgia', fontSize:19, lineHeight:1.8, textWidth:820, readingMode:'continuous',
-    scrollSpeed:1.5, smoothScrolling:false, autoScrollSpeed:120
+    motion:'standard', immersion:false, scrollSpeed:1.5, smoothScrolling:false, autoScrollSpeed:120
   });
   assert.deepEqual(cleanSettings({ scrollSpeed:3, smoothScrolling:'false', autoScrollSpeed:999 }), {
     theme:'dark', fontFamily:'Georgia', fontSize:19, lineHeight:1.8, textWidth:820, readingMode:'continuous',
-    scrollSpeed:1, smoothScrolling:true, autoScrollSpeed:240
+    motion:'standard', immersion:false, scrollSpeed:1, smoothScrolling:true, autoScrollSpeed:240
   });
 });
 
