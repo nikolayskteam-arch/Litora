@@ -4,7 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const html = fs.readFileSync(path.join(__dirname, '../src/index.html'), 'utf8');
-const js = fs.readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+const src = path.join(__dirname, '../src');
+const sources = new Map(fs.readdirSync(src, { recursive: true })
+  .filter(name => name.endsWith('.js'))
+  .map(name => [name, fs.readFileSync(path.join(src, name), 'utf8')]));
+const js = [...sources.values()].join('\n');
 const css = fs.readFileSync(path.join(__dirname, '../src/style.css'), 'utf8');
 
 test('HTML element IDs are unique', () => {
@@ -45,4 +49,25 @@ test('reader keeps one progress counter and exposes the new scroll controls', ()
 
 test('EPUB manager scroll container is not covered by global smooth scrolling', () => {
   assert.doesNotMatch(css, /\.smooth-scroll[^{}]*\.epub-container/);
+});
+
+test('renderer modules have no circular static imports', async () => {
+  const { parseSync } = await import('vite');
+  const visited = new Set();
+  function visit(name, parents) {
+    if (visited.has(name)) return;
+    const chain = [...parents, name];
+    assert.ok(!parents.includes(name), 'circular import: ' + chain.join(' -> '));
+    assert.ok(sources.has(name), 'missing module: ' + name);
+    const { staticImports, staticExports } = parseSync(name, sources.get(name)).module;
+    const requests = [...staticImports, ...staticExports.flatMap(item => item.entries)];
+    for (const { moduleRequest } of requests) {
+      const specifier = moduleRequest?.value;
+      if (specifier?.startsWith('.') && specifier.endsWith('.js')) {
+        visit(path.join(path.dirname(name), specifier), chain);
+      }
+    }
+    visited.add(name);
+  }
+  for (const name of sources.keys()) visit(name, []);
 });
